@@ -391,36 +391,160 @@ fn sample_tick(tick: i64, start: i64, end: i64) -> bool {
 pub fn refresh(v: &Value, p: &Params, compact: bool) {
     let scene = v.get("scene").and_then(|s| s.as_str()).unwrap_or("?");
     let cols = arr(v, "cols");
+    let headers = arr(v, "headers");
+    let show_std = p.show_std;
+    // 总计 column: summed-across-waves rates with a correlation-aware SE,
+    // computed by the emulator (waves share the round's roster, so a marginal
+    // SE combination would be wrong).
+    let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
+        (
+            f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,
+            f(t, "averageAccidentRateSe").unwrap_or(0.0) * 100.0,
+        )
+    });
+    let total_rows = refresh_total_map(v.get("total"));
 
     outln!("seml refresh scene={}", scene);
-    for (ci, col) in cols.iter().enumerate() {
+
+    // Per-wave column header (w1, w6, …) plus the 总计 (total) column.
+    let mut head = format!("  {:<16}", "");
+    for col in cols {
+        head.push_str(&format!("{:<12}", format!("w{}", i(col, "waveNum"))));
+    }
+    head.push_str(&t!("seml_refresh_total"));
+    outln!("{}", head);
+
+    // Operation descriptions under each wave column, when any wave has actions.
+    if headers
+        .iter()
+        .any(|h| h.as_array().map_or(false, |a| !a.is_empty()))
+    {
+        let mut desc = format!("  {:<16}", "");
+        for h in headers {
+            desc.push_str(&format!("{:<12}", header_descs(h).join(" ")));
+        }
+        outln!("{}", desc);
+    }
+
+    // 平均意外率 row: per-wave averages and the cross-wave total.
+    let mut line = format!("  {:<16}", t!("seml_refresh_avg"));
+    for col in cols {
         let mean = f(col, "averageAccidentRate").unwrap_or(0.0) * 100.0;
         let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
-        outln!(
-            "  {}",
-            t!("seml_refresh_group", n = ci + 1, rate = fmt_pct(mean, se, p.show_std))
-        );
-        if compact {
-            continue;
+        line.push_str(&format!("{:<12}", fmt_pct(mean, se, show_std)));
+    }
+    line.push_str(&fmt_pct(total_avg.0, total_avg.1, show_std));
+    outln!("{}", line);
+
+    if compact {
+        return;
+    }
+
+    // Compositions are shared across waves (same spawn roster per run), so align
+    // them by type set into one row each, ordered by descending total rate.
+    let comps = refresh_comps(cols);
+    for comp in comps.iter().take(20) {
+        let names: Vec<String> = comp
+            .key
+            .iter()
+            .filter(|&&id| id != zombie::YETI)
+            .map(|&id| zombie::name_i18n(id))
+            .collect();
+        let label = if names.is_empty() {
+            t!("seml_none").to_string()
+        } else {
+            names.join("")
+        };
+        let mut line = format!("  {:<16}", label);
+        for cell in &comp.cells {
+            match cell {
+                Some((m, se)) => line.push_str(&format!("{:<12}", fmt_pct(*m, *se, show_std))),
+                None => line.push_str(&format!("{:<12}", "—")),
+            }
         }
-        for row in arr(col, "rows").iter().take(20) {
-            let types: Vec<String> = arr(row, "types")
+        let (tm, tse) = total_rows
+            .get(&comp.key)
+            .copied()
+            .unwrap_or((comp.total, 0.0));
+        line.push_str(&fmt_pct(tm, tse, show_std));
+        outln!("{}", line);
+    }
+}
+
+/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%).
+fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32>, (f64, f64)> {
+    let mut m = std::collections::HashMap::new();
+    if let Some(t) = total {
+        for row in arr(t, "rows") {
+            let mut key: Vec<i32> = arr(row, "types")
                 .iter()
-                .filter_map(|t| {
-                    let id = t.as_i64().unwrap_or(0) as i32;
-                    (id != zombie::YETI).then(|| zombie::name_i18n(id))
-                })
+                .filter_map(|x| x.as_i64().map(|y| y as i32))
                 .collect();
-            let rmean = f(row, "mean").unwrap_or(0.0) * 100.0;
-            let rse = f(row, "se").unwrap_or(0.0) * 100.0;
-            let label = if types.is_empty() {
-                t!("seml_none").to_string()
-            } else {
-                types.join("")
-            };
-            outln!("    {:<12} {}", label, fmt_pct(rmean, rse, p.show_std));
+            key.sort_unstable();
+            m.insert(
+                key,
+                (
+                    f(row, "mean").unwrap_or(0.0) * 100.0,
+                    f(row, "se").unwrap_or(0.0) * 100.0,
+                ),
+            );
         }
     }
+    m
+}
+
+/// Action descriptions for one wave's `headers` entry.
+fn header_descs(h: &Value) -> Vec<String> {
+    h.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One zombie composition aligned across all wave columns.
+struct RefreshComp {
+    key: Vec<i32>,
+    cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
+    total: f64,                     // summed mean% across columns
+}
+
+/// Aligns compositions across columns in a single pass (compositions are shared,
+/// keyed by sorted type set), ordered by descending total rate.
+fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
+    use std::collections::HashMap;
+    let n = cols.len();
+    let mut idx: HashMap<Vec<i32>, usize> = HashMap::new();
+    let mut comps: Vec<RefreshComp> = Vec::new();
+    for (ci, col) in cols.iter().enumerate() {
+        for row in arr(col, "rows") {
+            let mut key: Vec<i32> = arr(row, "types")
+                .iter()
+                .filter_map(|t| t.as_i64().map(|x| x as i32))
+                .collect();
+            key.sort_unstable();
+            let mean = f(row, "mean").unwrap_or(0.0) * 100.0;
+            let se = f(row, "se").unwrap_or(0.0) * 100.0;
+            let at = *idx.entry(key.clone()).or_insert_with(|| {
+                comps.push(RefreshComp {
+                    key: key.clone(),
+                    cells: vec![None; n],
+                    total: 0.0,
+                });
+                comps.len() - 1
+            });
+            comps[at].cells[ci] = Some((mean, se));
+            comps[at].total += mean;
+        }
+    }
+    comps.sort_by(|a, b| {
+        b.total
+            .partial_cmp(&a.total)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    comps
 }
 
 // --- pogo -------------------------------------------------------------------

@@ -607,17 +607,6 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         "dance慢"
     };
 
-    let max_header_count = headers
-        .iter()
-        .map(|h| h.as_array().map(|a| a.len()).unwrap_or(0))
-        .max()
-        .unwrap_or(0);
-    let max_row_count = cols
-        .iter()
-        .map(|c| arr(c, "rows").len())
-        .max()
-        .unwrap_or(0);
-
     let require: BTreeSet<i32> = p
         .require
         .clone()
@@ -625,6 +614,24 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         .into_iter()
         .collect();
     let ban: BTreeSet<i32> = p.ban.clone().unwrap_or_default().into_iter().collect();
+
+    let fmt_cell = |mean: f64, se: f64| -> String {
+        if show_std {
+            format_mean_std(mean, se, "%", 3)
+        } else {
+            format!("{:.3}%", mean)
+        }
+    };
+
+    // 总计 column: emulator-computed summed-across-waves rates with a
+    // correlation-aware SE (waves share the round's roster).
+    let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
+        (
+            f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,
+            f(t, "averageAccidentRateSe").unwrap_or(0.0) * 100.0,
+        )
+    });
+    let total_rows = refresh_total_map(v.get("total"));
 
     let mut s = String::new();
 
@@ -643,68 +650,122 @@ pub fn refresh(v: &Value, p: &Params) -> String {
     ));
     s.push_str(&format!("禁出类型: {}\n", zombie_types_to_names(&ban, "")));
 
-    // Stacked action-description header rows (3 sub-columns per wave).
-    for hi in 0..max_header_count {
+    // Operation-description header row: one cell per wave column. Skipped when no
+    // wave has actions (matches the terminal formatter).
+    let any_actions = headers
+        .iter()
+        .any(|h| h.as_array().map_or(false, |a| !a.is_empty()));
+    if any_actions {
+        s.push(',');
         for h in headers {
-            let cell = h
+            let descs: Vec<String> = h
                 .as_array()
-                .and_then(|a| a.get(hi))
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            s.push_str(&descs.join(" "));
             s.push(',');
-            s.push_str(cell);
-            s.push_str(",,");
         }
         s.push('\n');
     }
 
-    // 平均意外率 row.
+    // Roster (name column) + per-wave labels + 总计 column.
+    s.push_str(&all_zombie_types_to_names());
+    s.push(',');
     for col in cols {
-        s.push_str("平均意外率,");
+        s.push_str(&format!("w{},", i(col, "waveNum")));
+    }
+    s.push_str("总计\n");
+
+    // 平均意外率 row: per-wave averages and the cross-wave total.
+    s.push_str("平均意外率,");
+    for col in cols {
         let mean = f(col, "averageAccidentRate").unwrap_or(0.0) * 100.0;
-        if show_std {
-            let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
-            s.push_str(&format_mean_std(mean, se, "%", 3));
-            s.push_str(",,");
-        } else {
-            s.push_str(&format!("{:.3}%,,", mean));
-        }
+        let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
+        s.push_str(&fmt_cell(mean, se));
+        s.push(',');
     }
+    s.push_str(&fmt_cell(total_avg.0, total_avg.1));
     s.push('\n');
 
-    // all-zombie-types header.
-    let all_names = all_zombie_types_to_names();
-    for _ in cols {
-        s.push_str(&all_names);
-        s.push_str(",比照,,");
-    }
-    s.push('\n');
-
-    // Per-row type/rate cells.
-    for ri in 0..max_row_count {
-        for col in cols {
-            let rows = arr(col, "rows");
-            if ri < rows.len() {
-                let row = &rows[ri];
-                s.push_str(&zombie_types_to_names(&types_set(row), "　"));
-                s.push(',');
-                let mean = f(row, "mean").unwrap_or(0.0) * 100.0;
-                if show_std {
-                    let se = f(row, "se").unwrap_or(0.0) * 100.0;
-                    s.push_str(&format_mean_std(mean, se, "%", 3));
-                    s.push(',');
-                } else {
-                    s.push_str(&format!("{:.3}%,", mean));
-                }
-            } else {
-                s.push_str(",,");
+    // One row per composition (shared across waves), ordered by descending total.
+    for comp in refresh_comps(cols) {
+        let set: BTreeSet<i32> = comp.key.iter().copied().collect();
+        s.push_str(&zombie_types_to_names(&set, "　"));
+        s.push(',');
+        for cell in &comp.cells {
+            if let Some((m, se)) = cell {
+                s.push_str(&fmt_cell(*m, *se));
             }
             s.push(',');
         }
+        let (tm, tse) = total_rows
+            .get(&comp.key)
+            .copied()
+            .unwrap_or((comp.total, 0.0));
+        s.push_str(&fmt_cell(tm, tse));
         s.push('\n');
     }
 
     s
+}
+
+/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%).
+fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32>, (f64, f64)> {
+    let mut m = std::collections::HashMap::new();
+    if let Some(t) = total {
+        for row in arr(t, "rows") {
+            let mut key: Vec<i32> = types_set(row).into_iter().collect();
+            key.sort_unstable();
+            m.insert(
+                key,
+                (
+                    f(row, "mean").unwrap_or(0.0) * 100.0,
+                    f(row, "se").unwrap_or(0.0) * 100.0,
+                ),
+            );
+        }
+    }
+    m
+}
+
+/// One zombie composition aligned across all wave columns.
+struct RefreshComp {
+    key: Vec<i32>,
+    cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
+    total: f64,                     // summed mean% across columns
+}
+
+/// Aligns compositions across columns in a single pass (compositions are shared,
+/// keyed by sorted type set), ordered by descending total rate.
+fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
+    use std::collections::HashMap;
+    let n = cols.len();
+    let mut idx: HashMap<Vec<i32>, usize> = HashMap::new();
+    let mut comps: Vec<RefreshComp> = Vec::new();
+    for (ci, col) in cols.iter().enumerate() {
+        for row in arr(col, "rows") {
+            let mut key: Vec<i32> = types_set(row).into_iter().collect();
+            key.sort_unstable();
+            let mean = f(row, "mean").unwrap_or(0.0) * 100.0;
+            let se = f(row, "se").unwrap_or(0.0) * 100.0;
+            let at = *idx.entry(key.clone()).or_insert_with(|| {
+                comps.push(RefreshComp {
+                    key: key.clone(),
+                    cells: vec![None; n],
+                    total: 0.0,
+                });
+                comps.len() - 1
+            });
+            comps[at].cells[ci] = Some((mean, se));
+            comps[at].total += mean;
+        }
+    }
+    comps.sort_by(|a, b| {
+        b.total
+            .partial_cmp(&a.total)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    comps
 }
 
 // --- survive -----------------------------------------------------------------

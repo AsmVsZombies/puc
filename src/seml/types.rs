@@ -38,6 +38,9 @@ pub struct ProtectPos {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Wave {
+    /// 1-based in-game wave number (the `N` in `wN`). Drives spawn composition
+    /// in the emulator (e.g. w10 is the flag/big wave).
+    pub wave_num: i32,
     pub ice_times: Vec<i32>,
     pub wave_length: i32,
     #[serde(skip_serializing_if = "Option::is_none")]

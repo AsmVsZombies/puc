@@ -627,6 +627,7 @@ fn parse_wave(config: &mut Config, line_num: usize, line: &str, avz_time: bool) 
     }
 
     config.waves.push(Wave {
+        wave_num,
         ice_times,
         wave_length,
         start_tick,
@@ -1191,6 +1192,7 @@ C 445+200 1256 9
             json!({
                 "setting": { "scene": "FE", "originalScene": "PE" },
                 "waves": [{
+                    "waveNum": 1,
                     "iceTimes": [601],
                     "waveLength": 900,
                     "actions": [{
@@ -1237,7 +1239,8 @@ PP 225 25 9
 ";
         let parsed = parse(text, false).unwrap();
         assert_eq!(parsed.config.waves.len(), 3);
-        for w in &parsed.config.waves {
+        for (i, w) in parsed.config.waves.iter().enumerate() {
+            assert_eq!(w.wave_num, i as i32 + 1);
             assert_eq!(w.wave_length, 601);
             assert_eq!(w.actions.len(), 1);
         }

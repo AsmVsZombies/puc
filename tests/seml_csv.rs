@@ -154,6 +154,56 @@ fn survive_table_and_csv() {
 }
 
 #[test]
+fn refresh_table_and_csv() {
+    let dir = TmpDir::new("refresh");
+    let stdout = run(&[
+        "seml",
+        "refresh",
+        &fixture("refresh.seml"),
+        "--csv",
+        dir.path().to_str().unwrap(),
+    ]);
+
+    // Terminal: per-wave columns (w1, w2) plus the 总计 (total) column and the
+    // 平均意外率 summary row.
+    assert!(stdout.contains("seml refresh"), "header missing: {stdout}");
+    assert!(stdout.contains("w1") && stdout.contains("w2"), "wave labels missing");
+    assert!(stdout.contains("总计"), "total column missing: {stdout}");
+    assert!(stdout.contains("平均意外率"), "avg row missing: {stdout}");
+
+    let entries: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(entries.len(), 1, "expected one CSV, got {entries:?}");
+    let body = read_csv_body(&dir.path().join(&entries[0]));
+
+    // Roster + per-wave + 总计 header row.
+    assert!(
+        body.lines().any(|l| l.ends_with(",w1,w2,总计")),
+        "roster/wave/total header missing: {body}"
+    );
+
+    // 平均意外率 row: the 总计 cell is the sum of the per-wave cells.
+    let avg = body
+        .lines()
+        .find(|l| l.starts_with("平均意外率,"))
+        .expect("avg row");
+    let cells: Vec<f64> = avg
+        .trim_start_matches("平均意外率,")
+        .split(',')
+        .map(|c| c.trim_end_matches('%').parse::<f64>().expect("pct cell"))
+        .collect();
+    assert_eq!(cells.len(), 3, "expected w1,w2,total cells: {avg}");
+    // Each cell is rounded to 3 decimals, so sum-of-rounded vs rounded-sum may
+    // differ by a few thousandths; the tolerance only needs to catch gross errors.
+    assert!(
+        (cells[0] + cells[1] - cells[2]).abs() < 0.01,
+        "total != sum of waves: {avg}"
+    );
+}
+
+#[test]
 fn absent_csv_writes_no_file() {
     let dir = TmpDir::new("none");
     let stdout = run(&["seml", "smash", &fixture("smash.seml")]);

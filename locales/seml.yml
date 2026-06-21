@@ -301,9 +301,12 @@ seml_dmg_lower:
 seml_hp_loss:
   en: "hp loss"
   zh: "损伤"
-seml_refresh_group:
-  en: "group %{n}: avg accident rate %{rate}"
-  zh: "组 %{n}: 平均意外率 %{rate}"
+seml_refresh_avg:
+  en: "avg accident"
+  zh: "平均意外率"
+seml_refresh_total:
+  en: "total"
+  zh: "总计"
 seml_none:
   en: "none"
   zh: "无"
