@@ -18,11 +18,23 @@ pub struct Parsed {
 
 type R<T> = Result<T, String>;
 
+#[derive(Clone, Copy)]
+pub(crate) enum WaveNumbering {
+    Contiguous,
+    Permissive,
+}
+
 fn e(line_num: usize, msg: &str, src: &str) -> String {
     if src.is_empty() {
         t!("seml_line_prefix", line = line_num, msg = msg).to_string()
     } else {
-        t!("seml_line_prefix_src", line = line_num, msg = msg, src = src).to_string()
+        t!(
+            "seml_line_prefix_src",
+            line = line_num,
+            msg = msg,
+            src = src
+        )
+        .to_string()
     }
 }
 
@@ -41,7 +53,7 @@ struct Line {
 
 /// Parse a full SEML document. When `strict` is false, unrecognized header-style
 /// lines (whose first token contains `:`) are silently skipped instead of erroring.
-pub fn parse(text: &str, strict: bool) -> R<Parsed> {
+pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> R<Parsed> {
     let raw: Vec<String> = text
         .split('\n')
         .map(|l| l.trim_end_matches('\r').to_string())
@@ -146,7 +158,7 @@ pub fn parse(text: &str, strict: bool) -> R<Parsed> {
                 params.r#loop = Some(b);
             }
         } else if symbol.starts_with('w') {
-            parse_wave(&mut config, line_num, &line, avz_time)?;
+            parse_wave(&mut config, line_num, &line, avz_time, wave_numbering)?;
         } else if let Some(cob_num) = cob_kind(&symbol.to_uppercase()) {
             parse_cob(&mut config, line_num, &line, cob_num)?;
         } else if symbol == "C" || symbol == "C_POS" || symbol == "C_NUM" {
@@ -346,7 +358,12 @@ fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
             if set {
                 return Err(e(*line_num, &t!("seml_dup_param"), "scene"));
             }
-            let scene: String = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+            let scene: String = line
+                .split_once(':')
+                .map(|x| x.1)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let upper = scene.to_uppercase();
             if is_scene(&upper) {
                 config.setting.original_scene = Some(upper.clone());
@@ -377,7 +394,12 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
     if config.setting.protect.is_some() {
         return Err(e(line_num, &t!("seml_dup_param"), "protect"));
     }
-    let value = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+    let value = line
+        .split_once(':')
+        .map(|x| x.1)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if value.is_empty() {
         return Err(e(line_num, &t!("seml_protect_value_empty"), line));
     }
@@ -398,7 +420,10 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
             _ => {
                 return Err(e(
                     line_num,
-                    &t!("seml_protect_row_range", max = max_rows(&config.setting.scene)),
+                    &t!(
+                        "seml_protect_row_range",
+                        max = max_rows(&config.setting.scene)
+                    ),
                     &chars[0].to_string(),
                 ))
             }
@@ -411,7 +436,11 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
                     line_num,
                     &t!(
                         "seml_col_range",
-                        who = if is_normal { t!("seml_normal_plant") } else { t!("seml_cob") },
+                        who = if is_normal {
+                            t!("seml_normal_plant")
+                        } else {
+                            t!("seml_cob")
+                        },
                         min = min_col
                     ),
                     &chars[1].to_string(),
@@ -451,7 +480,11 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
 // --- argument headers -------------------------------------------------------
 
 fn arg_value(line: &str) -> String {
-    line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string()
+    line.split_once(':')
+        .map(|x| x.1)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn parse_int_arg(
@@ -493,11 +526,7 @@ fn parse_bool_arg(
             Ok(Some(true))
         }
         "false" => Ok(None),
-        _ => Err(e(
-            line_num,
-            &t!("seml_value_bool", name = name),
-            &value,
-        )),
+        _ => Err(e(line_num, &t!("seml_value_bool", name = name), &value)),
     }
 }
 
@@ -577,7 +606,13 @@ fn parse_zombie_type_arg(
 
 // --- waves ------------------------------------------------------------------
 
-fn parse_wave(config: &mut Config, line_num: usize, line: &str, avz_time: bool) -> R<()> {
+fn parse_wave(
+    config: &mut Config,
+    line_num: usize,
+    line: &str,
+    avz_time: bool,
+    wave_numbering: WaveNumbering,
+) -> R<()> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.len() < 2 {
         return Err(e(line_num, &t!("seml_need_wave_length"), line));
@@ -586,24 +621,44 @@ fn parse_wave(config: &mut Config, line_num: usize, line: &str, avz_time: bool) 
     let ice_time_tokens = &tokens[1..tokens.len() - 1];
     let wave_range_token = tokens[tokens.len() - 1];
 
-    let prev_wave_num = config.waves.len() as i32;
+    let prev_contiguous_wave_num = config.waves.len() as i32;
+    let prev_real_wave_num = config.waves.last().map(|w| w.wave_num).unwrap_or(0);
     let wave_num = if wave_num_token == "w" {
-        prev_wave_num + 1
+        let next = match wave_numbering {
+            WaveNumbering::Contiguous => prev_contiguous_wave_num + 1,
+            WaveNumbering::Permissive => prev_real_wave_num + 1,
+        };
+        if next > 99 {
+            return Err(e(
+                line_num,
+                &t!("seml_wave_num_positive_int"),
+                wave_num_token,
+            ));
+        }
+        next
     } else {
         match parse_natural(chop_prefix(wave_num_token, "w")) {
             Some(n) if (1..=99).contains(&n) => n,
-            _ => return Err(e(line_num, &t!("seml_wave_num_positive_int"), wave_num_token)),
+            _ => {
+                return Err(e(
+                    line_num,
+                    &t!("seml_wave_num_positive_int"),
+                    wave_num_token,
+                ))
+            }
         }
     };
-    if (wave_num - 1) < prev_wave_num {
-        return Err(e(line_num, &t!("seml_dup_wave_num"), wave_num_token));
-    }
-    if prev_wave_num + 1 != wave_num {
-        return Err(e(
-            line_num,
-            &t!("seml_need_set_wave_n", n = prev_wave_num + 1),
-            wave_num_token,
-        ));
+    if matches!(wave_numbering, WaveNumbering::Contiguous) {
+        if (wave_num - 1) < prev_contiguous_wave_num {
+            return Err(e(line_num, &t!("seml_dup_wave_num"), wave_num_token));
+        }
+        if prev_contiguous_wave_num + 1 != wave_num {
+            return Err(e(
+                line_num,
+                &t!("seml_need_set_wave_n", n = prev_contiguous_wave_num + 1),
+                wave_num_token,
+            ));
+        }
     }
 
     // Under avzTime every ice time is shifted back by 1 (perfect prejudge is 1, not
@@ -709,15 +764,17 @@ fn parse_card_time_and_shovel(
 /// Returns the cob count (1 or 2) if `up` (uppercased symbol) is a cob symbol.
 fn cob_kind(up: &str) -> Option<i32> {
     let c: Vec<char> = up.chars().collect();
-    if !c.is_empty() && matches!(c[0], 'B' | 'P' | 'D') {
-        if c.len() == 1 || (c.len() == 2 && c[1].is_ascii_digit()) {
-            return Some(1);
-        }
+    if !c.is_empty()
+        && matches!(c[0], 'B' | 'P' | 'D')
+        && (c.len() == 1 || (c.len() == 2 && c[1].is_ascii_digit()))
+    {
+        return Some(1);
     }
-    if c.len() >= 2 && matches!((c[0], c[1]), ('B', 'B') | ('P', 'P') | ('D', 'D')) {
-        if c.len() == 2 || (c.len() == 3 && c[2].is_ascii_digit()) {
-            return Some(2);
-        }
+    if c.len() >= 2
+        && matches!((c[0], c[1]), ('B', 'B') | ('P', 'P') | ('D', 'D'))
+        && (c.len() == 2 || (c.len() == 3 && c[2].is_ascii_digit()))
+    {
+        return Some(2);
     }
     None
 }
@@ -813,7 +870,7 @@ fn parse_cob_rows(line_num: usize, token: &str, cob_num: i32, scene: &str) -> R<
 
 fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
     let scene = config.setting.scene.clone();
-    let curr_wave_num = config.waves.len() as i32;
+    let curr_wave_num = config.waves.last().map(|w| w.wave_num).unwrap_or(0);
     let prev_time = current_wave(config, line_num, line)?
         .actions
         .last()
@@ -966,13 +1023,7 @@ fn parse_fodder_args(
         if key == "choose" {
             match parse_natural(value) {
                 Some(n) if n >= 1 && n <= card_num => choose = Some(n),
-                _ => {
-                    return Err(e(
-                        line_num,
-                        &t!("seml_choose_range", max = card_num),
-                        value,
-                    ))
-                }
+                _ => return Err(e(line_num, &t!("seml_choose_range", max = card_num), value)),
             }
         } else if key == "waves" {
             let mut ws: Vec<i32> = Vec::new();
@@ -1185,7 +1236,7 @@ repeat:20000
 w 601 900
 C 445+200 1256 9
 ";
-        let parsed = parse(text, false).expect("parse ok");
+        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
         let scenario = serde_json::to_value(&parsed.config).unwrap();
         assert_eq!(
             scenario,
@@ -1223,7 +1274,7 @@ SET x x+24
 w 1500
 P x 2 9
 ";
-        let parsed = parse(text, false).unwrap();
+        let parsed = parse(text, false, WaveNumbering::Contiguous).unwrap();
         let Action::Cob { time, .. } = &parsed.config.waves[0].actions[0] else {
             panic!("expected cob");
         };
@@ -1237,7 +1288,7 @@ scene:PE
 w1~3 601
 PP 225 25 9
 ";
-        let parsed = parse(text, false).unwrap();
+        let parsed = parse(text, false, WaveNumbering::Contiguous).unwrap();
         assert_eq!(parsed.config.waves.len(), 3);
         for (i, w) in parsed.config.waves.iter().enumerate() {
             assert_eq!(w.wave_num, i as i32 + 1);
@@ -1247,17 +1298,86 @@ PP 225 25 9
     }
 
     #[test]
+    fn default_wave_numbering_rejects_non_contiguous_explicit_waves() {
+        let skipped = "scene:PE\nw1 601\nw3 601\n";
+        assert!(parse(skipped, false, WaveNumbering::Contiguous).is_err());
+
+        let duplicated = "scene:PE\nw1 601\nw1 601\n";
+        assert!(parse(duplicated, false, WaveNumbering::Contiguous).is_err());
+
+        let backward = "scene:PE\nw1 601\nw2 601\nw1 601\n";
+        assert!(parse(backward, false, WaveNumbering::Contiguous).is_err());
+    }
+
+    #[test]
+    fn permissive_wave_numbering_keeps_explicit_file_order() {
+        let text = "\
+scene:PE
+w1 601
+w3 601
+w3 601
+w2 601
+";
+        let parsed = parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+        let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
+        assert_eq!(wave_nums, vec![1, 3, 3, 2]);
+
+        let scenario = serde_json::to_value(&parsed.config).unwrap();
+        let wave_nums: Vec<i32> = scenario["waves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["waveNum"].as_i64().unwrap() as i32)
+            .collect();
+        assert_eq!(wave_nums, vec![1, 3, 3, 2]);
+    }
+
+    #[test]
+    fn permissive_plain_wave_uses_previous_real_wave_number() {
+        let text = "\
+scene:PE
+w5 601
+w 601
+";
+        let parsed = parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+        let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
+        assert_eq!(wave_nums, vec![5, 6]);
+
+        let text = "\
+scene:PE
+w99 601
+w 601
+";
+        let err = parse(text, false, WaveNumbering::Permissive)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("w"), "got: {err}");
+    }
+
+    #[test]
+    fn smart_fodder_waves_validate_against_real_wave_number() {
+        let text = "\
+scene:PE
+w5 601
+C_POS 446 1256 9 choose:3 waves:1,5
+";
+        parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+    }
+
+    #[test]
     fn unknown_zombie_suggests_closest() {
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\ntypes:gigaa\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false).map(|_| ()).unwrap_err();
+        let err = parse(text, false, WaveNumbering::Contiguous)
+            .map(|_| ())
+            .unwrap_err();
         assert!(err.contains("未知僵尸类型"), "got: {err}");
     }
 
     #[test]
     fn scene_allows_space_after_colon() {
         let text = "scene: PE\nw 601\nPP 225 25 9\n";
-        let parsed = parse(text, false).expect("parse ok");
+        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
         assert_eq!(parsed.config.setting.original_scene.as_deref(), Some("PE"));
     }
 
@@ -1266,10 +1386,12 @@ PP 225 25 9
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\nfoo: bar\nw 601\nPP 225 25 9\n";
         // Lenient (default): the unknown header line is skipped.
-        let parsed = parse(text, false).expect("lenient parse ok");
+        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("lenient parse ok");
         assert_eq!(parsed.config.waves.len(), 1);
         // Strict: the unknown header line errors.
-        let err = parse(text, true).map(|_| ()).unwrap_err();
+        let err = parse(text, true, WaveNumbering::Contiguous)
+            .map(|_| ())
+            .unwrap_err();
         assert!(err.contains("未知符号"), "got: {err}");
     }
 
@@ -1278,7 +1400,9 @@ PP 225 25 9
         // No colon in the symbol => treated as a malformed action, not a header.
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\nZ 1 2 3\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false).map(|_| ()).unwrap_err();
+        let err = parse(text, false, WaveNumbering::Contiguous)
+            .map(|_| ())
+            .unwrap_err();
         assert!(err.contains("未知符号"), "got: {err}");
     }
 }

@@ -669,7 +669,7 @@ fn judge_internal(
     let lowerbound = if scene.is_roof() { -140. } else { 40. };
     if imp_velocity_y >= lowerbound {
         if imp_velocity_y > 140. {
-            imp_velocity_y -= rnd as f32;
+            imp_velocity_y -= rnd;
         } else if rnd != 0.0 {
             return (Eat::Empty, Intercept::Empty);
         }
@@ -677,7 +677,7 @@ fn judge_internal(
         imp_velocity_y = lowerbound;
     }
     let imp_spawn_time =
-        constants::IMP_SPAWN_TIME_OF_SLOW_CD_AT_COB_TIME[cmp::max(0, cmp::min(210, iced)) as usize];
+        constants::IMP_SPAWN_TIME_OF_SLOW_CD_AT_COB_TIME[iced.clamp(0, 210) as usize];
     let y_shift = |x: f32, roof: bool| {
         if !roof || x >= 400. {
             0.
@@ -720,7 +720,7 @@ fn judge_internal(
                     imp.position.h = 0.;
                     imp.state = ImpState::S72 {
                         countdown: constants::IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH
-                            [cmp::max(0, cmp::min(51, imp.chill_cd)) as usize],
+                            [imp.chill_cd.clamp(0, 51) as usize],
                     }
                 }
             }
@@ -839,7 +839,7 @@ pub fn get_imp_x(garg_x: f32, rnd: f32, scene: &Scene) -> f32 {
     let lowerbound = if scene.is_roof() { -140. } else { 40. };
     if imp_velocity_y >= lowerbound {
         if imp_velocity_y > 140. {
-            imp_velocity_y -= rnd as f32;
+            imp_velocity_y -= rnd;
         }
     } else {
         imp_velocity_y = lowerbound;

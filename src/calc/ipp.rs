@@ -112,7 +112,10 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
     // roof: single cob-landing column to hit zomboni at the row above/same/below, per cob col.
     outln!(
         "  {} {:<8} {:<8} {}",
-        t!("ipp_roof"), t!("ipp_above"), t!("ipp_same"), t!("ipp_below")
+        t!("ipp_roof"),
+        t!("ipp_above"),
+        t!("ipp_same"),
+        t!("ipp_below")
     );
     let labels = ["1", "2", "3", "4", "5", "6", "7/8"];
     for i in 0..7 {

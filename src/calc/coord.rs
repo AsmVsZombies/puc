@@ -16,7 +16,11 @@ struct SceneGeom {
     spacing: f64,
 }
 
-fn scene_geom(scene: SceneArg, kind: ExplodeKind, roof_tail: Option<i32>) -> Result<SceneGeom, String> {
+fn scene_geom(
+    scene: SceneArg,
+    kind: ExplodeKind,
+    roof_tail: Option<i32>,
+) -> Result<SceneGeom, String> {
     Ok(match scene {
         // Ground scenes: doom and cob share the same explosion height, so explode_center
         // is identical for both kinds (= same_y + 70).

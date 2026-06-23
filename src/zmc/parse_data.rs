@@ -85,7 +85,7 @@ fn convert_zombie_data(data: RawZombieData) -> ZombieData {
     return ZombieData {
         spawn: (data.spawn_l, data.spawn_r),
         spawn_hugewave: (data.spawn_hugewave_l, data.spawn_hugewave_r),
-        movement_type: movement_type,
+        movement_type,
         speed: (
             decimal_to_rational(&data.speed_l),
             decimal_to_rational(&data.speed_r),

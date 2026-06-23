@@ -129,9 +129,18 @@ fn survive_table_and_csv() {
     // includes 白/红 (gargs) but never 鸭 (ducky tube, always excluded).
     assert!(stdout.contains("seml survive"), "header missing: {stdout}");
     assert!(stdout.contains("hitThres=1800"), "no hitThres: {stdout}");
-    assert!(stdout.contains("白") && stdout.contains("红"), "garg rows missing");
-    assert!(!stdout.contains("鸭"), "ducky tube should be excluded: {stdout}");
-    assert!(!stdout.contains("偷"), "bungee should be excluded: {stdout}");
+    assert!(
+        stdout.contains("白") && stdout.contains("红"),
+        "garg rows missing"
+    );
+    assert!(
+        !stdout.contains("鸭"),
+        "ducky tube should be excluded: {stdout}"
+    );
+    assert!(
+        !stdout.contains("偷"),
+        "bungee should be excluded: {stdout}"
+    );
 
     // Every printed 受击率 cell is a percentage in [0, 100].
     for line in stdout.lines().filter(|l| l.trim_start().starts_with("1 ")) {
@@ -150,7 +159,10 @@ fn survive_table_and_csv() {
     assert_eq!(entries.len(), 1, "expected one CSV, got {entries:?}");
     let body = read_csv_body(&dir.path().join(&entries[0]));
     assert!(body.contains("受击率,"), "csv 受击率 row missing: {body}");
-    assert!(body.contains("未受击均血,"), "csv 未受击均血 row missing: {body}");
+    assert!(
+        body.contains("未受击均血,"),
+        "csv 未受击均血 row missing: {body}"
+    );
 }
 
 #[test]
@@ -164,10 +176,10 @@ fn refresh_table_and_csv() {
         dir.path().to_str().unwrap(),
     ]);
 
-    // Terminal: per-wave columns (w1, w2) plus the 总计 (total) column and the
+    // Terminal: per-wave columns (both w6) plus the 总计 (total) column and the
     // 平均意外率 summary row.
     assert!(stdout.contains("seml refresh"), "header missing: {stdout}");
-    assert!(stdout.contains("w1") && stdout.contains("w2"), "wave labels missing");
+    assert!(stdout.matches("w6").count() >= 2, "wave labels missing");
     assert!(stdout.contains("总计"), "total column missing: {stdout}");
     assert!(stdout.contains("平均意外率"), "avg row missing: {stdout}");
 
@@ -180,7 +192,7 @@ fn refresh_table_and_csv() {
 
     // Roster + per-wave + 总计 header row.
     assert!(
-        body.lines().any(|l| l.ends_with(",w1,w2,总计")),
+        body.lines().any(|l| l.ends_with(",w6,w6,总计")),
         "roster/wave/total header missing: {body}"
     );
 
@@ -201,6 +213,45 @@ fn refresh_table_and_csv() {
         (cells[0] + cells[1] - cells[2]).abs() < 0.01,
         "total != sum of waves: {avg}"
     );
+}
+
+#[test]
+fn refresh_accepts_skipped_duplicated_and_out_of_order_waves() {
+    let dir = TmpDir::new("refresh_waves");
+    let seml_path = dir.path().join("waves.seml");
+    std::fs::write(
+        &seml_path,
+        "\
+scene:PE
+require:红白
+repeat:1
+
+w1 601
+PP 225 25 9
+
+w3 601
+PP 260 25 9
+
+w3 601
+PP 300 25 9
+
+w2 601
+PP 318 25 9
+",
+    )
+    .unwrap();
+
+    let stdout = run(&["seml", "refresh", seml_path.to_str().unwrap(), "--compact"]);
+
+    let header = stdout
+        .lines()
+        .find(|line| line.contains("w1") && line.contains("w2") && line.contains("w3"))
+        .unwrap_or_else(|| panic!("wave header missing: {stdout}"));
+    let labels: Vec<&str> = header
+        .split_whitespace()
+        .filter(|cell| cell.starts_with('w'))
+        .collect();
+    assert_eq!(labels, vec!["w1", "w3", "w3", "w2"]);
 }
 
 #[test]

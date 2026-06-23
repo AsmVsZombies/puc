@@ -8,8 +8,8 @@ dance:true             # true 为使用 dance cheat, false 为不使用
 natural:true           # true 为自然出怪, false 为均匀出怪
 repeat:1000            # 测试选卡数 (可省略, 默认 1000)
 
-w 601
+w6 601
 PP 225 25 9
 
-w 601
+w6 601
 PP 260 25 9

@@ -198,10 +198,15 @@ fn calculate_dancecheat(data: &ZombieData, ice_times: &[i64], time: i64) -> PosD
         let std = k * (49.0 / 2700.0 * (norm_time + chill_time / 4.0)).sqrt();
         let pos_min = (mean - 10.0 * std) as usize;
         let pos_max = (mean + 10.0 * std) as usize;
-        for pos in pos_min..=pos_max {
+        for (pos, cell) in contrib
+            .iter_mut()
+            .enumerate()
+            .take(pos_max + 1)
+            .skip(pos_min)
+        {
             let l = (pos as f64 - mean) / std;
             let r = ((pos + 1) as f64 - mean) / std;
-            contrib[pos] += weight * prob_between(l, r);
+            *cell += weight * prob_between(l, r);
         }
     }
     let mut dist = [0.0; 880];
@@ -209,7 +214,7 @@ fn calculate_dancecheat(data: &ZombieData, ice_times: &[i64], time: i64) -> PosD
         dist[i] = contrib[i..min(i + spawn_span as usize, 880)].iter().sum();
     }
     return PosDistribution {
-        dist: dist,
+        dist,
         min: dist.iter().position(|&x| x > 1e-9).unwrap() as f64,
         max: 880.0 - 1.0 / 16384.0 - dist.iter().rev().position(|&x| x > 1e-9).unwrap() as f64,
     };
@@ -243,7 +248,7 @@ fn fraction_between(n: i64, l: Num, r: Num) -> Vec<Num> {
 }
 
 // arr[x0] + arr[x0 + k] + ... + arr[x0 + (n - 1) * k]
-fn total_shift(arr: &Vec<Num>, n: i64, k: Num, x0: Num) -> Num {
+fn total_shift(arr: &[Num], n: i64, k: Num, x0: Num) -> Num {
     let n = Num::new(n, 1);
     let mut result = Num::new(0, 1);
     let first = x0.floor().to_integer();

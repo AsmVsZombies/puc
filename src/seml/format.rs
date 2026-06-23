@@ -36,9 +36,23 @@ fn rate_pct(num: i64, den: i64) -> (f64, f64) {
     (100.0 * p, 100.0 * se)
 }
 
+/// If `v` rounds to zero at `dp` decimals, returns `+0.0` so a value that would
+/// display as zero (e.g. tiny negative FP noise in refresh rates) never prints
+/// with a spurious `-` sign as `-0.00`. Non-zero values pass through unchanged,
+/// leaving the final rounding to the formatter (no double-rounding).
+pub(super) fn no_neg_zero(v: f64, dp: i32) -> f64 {
+    let scale = 10f64.powi(dp);
+    if (v * scale).round() == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
 fn fmt_pct(mean: f64, se: f64, show_std: bool) -> String {
+    let mean = no_neg_zero(mean, 2);
     if show_std {
-        format!("{:.2}±{:.2}%", mean, se)
+        format!("{:.2}±{:.2}%", mean, no_neg_zero(se, 2))
     } else {
         format!("{:.2}%", mean)
     }
@@ -376,7 +390,11 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
             let hp = i(li, "hpLoss") as f64 / repeat;
             outln!(
                 "    {:<8} {:<10.1} {:<10.1} {:<10.1} {:<12.1}",
-                tick, upper, same, lower, hp,
+                tick,
+                upper,
+                same,
+                lower,
+                hp,
             );
         }
     }
@@ -417,7 +435,7 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     // Operation descriptions under each wave column, when any wave has actions.
     if headers
         .iter()
-        .any(|h| h.as_array().map_or(false, |a| !a.is_empty()))
+        .any(|h| h.as_array().is_some_and(|a| !a.is_empty()))
     {
         let mut desc = format!("  {:<16}", "");
         for h in headers {
@@ -441,8 +459,8 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     }
 
     // Compositions are shared across waves (same spawn roster per run), so align
-    // them by type set into one row each, ordered by descending total rate.
-    let comps = refresh_comps(cols);
+    // them by type set into one row each, ordered by descending displayed 总计 rate.
+    let comps = refresh_comps(cols, &total_rows);
     for comp in comps.iter().take(20) {
         let names: Vec<String> = comp
             .key
@@ -465,7 +483,7 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
         let (tm, tse) = total_rows
             .get(&comp.key)
             .copied()
-            .unwrap_or((comp.total, 0.0));
+            .expect("refresh total row missing for composition");
         line.push_str(&fmt_pct(tm, tse, show_std));
         outln!("{}", line);
     }
@@ -508,12 +526,14 @@ fn header_descs(h: &Value) -> Vec<String> {
 struct RefreshComp {
     key: Vec<i32>,
     cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
-    total: f64,                     // summed mean% across columns
 }
 
 /// Aligns compositions across columns in a single pass (compositions are shared,
-/// keyed by sorted type set), ordered by descending total rate.
-fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
+/// keyed by sorted type set), ordered by descending displayed 总计 rate.
+fn refresh_comps(
+    cols: &[Value],
+    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64)>,
+) -> Vec<RefreshComp> {
     use std::collections::HashMap;
     let n = cols.len();
     let mut idx: HashMap<Vec<i32>, usize> = HashMap::new();
@@ -531,17 +551,23 @@ fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
                 comps.push(RefreshComp {
                     key: key.clone(),
                     cells: vec![None; n],
-                    total: 0.0,
                 });
                 comps.len() - 1
             });
             comps[at].cells[ci] = Some((mean, se));
-            comps[at].total += mean;
         }
     }
     comps.sort_by(|a, b| {
-        b.total
-            .partial_cmp(&a.total)
+        total_rows
+            .get(&b.key)
+            .expect("refresh total row missing for composition")
+            .0
+            .partial_cmp(
+                &total_rows
+                    .get(&a.key)
+                    .expect("refresh total row missing for composition")
+                    .0,
+            )
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     comps
@@ -592,7 +618,10 @@ pub fn pogo(v: &Value, _p: &Params, compact: bool) {
             .collect();
         outln!(
             "  {:<8} {:<14} {:<14} {:<14}",
-            tick, cells[0], cells[1], cells[2]
+            tick,
+            cells[0],
+            cells[1],
+            cells[2]
         );
     }
 }
@@ -603,7 +632,11 @@ pub fn survive(v: &Value, p: &Params, _compact: bool) {
     let columns = arr(v, "columns");
     let stats = arr(v, "stats");
 
-    outln!("seml survive repeat={} hitThres={}", i(v, "repeat"), i(v, "hitThres"));
+    outln!(
+        "seml survive repeat={} hitThres={}",
+        i(v, "repeat"),
+        i(v, "hitThres")
+    );
     outln!(
         "  {:<6} {:<8} {:<14} {:<10} {:<10} {:<10}",
         "wave",

@@ -1,3 +1,5 @@
+#![allow(clippy::needless_return)]
+
 #[macro_use]
 extern crate rust_i18n;
 

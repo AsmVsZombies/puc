@@ -269,7 +269,9 @@ pub fn print_nohit_cob_dist(scene: &game::Scene, min_garg_x: i32, cob_dist: &gam
 pub fn print_imp_x_for_garg(garg_x: f32, imp_x_rnd_0: f32, imp_x_rnd_100: f32) {
     outln!(
         "imp garg_x={} imp_x={:.3}~{:.3}",
-        garg_x, imp_x_rnd_0, imp_x_rnd_100
+        garg_x,
+        imp_x_rnd_0,
+        imp_x_rnd_100
     );
 }
 

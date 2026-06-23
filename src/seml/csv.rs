@@ -13,6 +13,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::format::no_neg_zero;
 use super::types::Params;
 use super::zombie;
 
@@ -41,7 +42,13 @@ fn hist(v: &Value) -> Option<&serde_json::Map<String, Value>> {
 fn format_mean_std(mean: f64, sd: f64, suffix: &str, fallback_precision: i32) -> String {
     if !sd.is_finite() || sd <= 0.0 {
         let p = fallback_precision.max(0) as usize;
-        return format!("{:.*}{}±0{}", p, mean, suffix, suffix);
+        return format!(
+            "{:.*}{}±0{}",
+            p,
+            no_neg_zero(mean, p as i32),
+            suffix,
+            suffix
+        );
     }
     let round_to = |value: f64, dp: i32| {
         let scale = 10f64.powi(dp);
@@ -55,9 +62,12 @@ fn format_mean_std(mean: f64, sd: f64, suffix: &str, fallback_precision: i32) ->
         decimals -= 1;
         sd_rounded = round_to(sd, decimals);
     }
-    let mean_rounded = round_to(mean, decimals);
+    let mean_rounded = round_to(mean, decimals) + 0.0; // collapse -0.0 → +0.0
     let p = decimals.max(0) as usize;
-    format!("{:.*}{}±{:.*}{}", p, mean_rounded, suffix, p, sd_rounded, suffix)
+    format!(
+        "{:.*}{}±{:.*}{}",
+        p, mean_rounded, suffix, p, sd_rounded, suffix
+    )
 }
 
 /// `vendor/common/test.h::sample_standard_error`.
@@ -269,10 +279,7 @@ pub fn pos(v: &Value, p: &Params) -> String {
             let total = i(st, "totalCount");
             let in_range = if time_mode {
                 let arrived = i(st, "arrivedCount");
-                arrived > 0
-                    && total > 0
-                    && key >= i(st, "minTick")
-                    && key <= i(st, "maxTick")
+                arrived > 0 && total > 0 && key >= i(st, "minTick") && key <= i(st, "maxTick")
             } else {
                 let alive = i(st, "aliveCount");
                 let min = f(st, "minX").map(|x| x as i64);
@@ -352,7 +359,10 @@ pub fn smash(v: &Value, scene: &str, p: &Params) -> String {
     // 总和 row.
     s.push_str("总和,");
     for sm in summary {
-        s.push_str(&fmt_rate(i(sm, "smashedGargCount"), i(sm, "totalGargCount")));
+        s.push_str(&fmt_rate(
+            i(sm, "smashedGargCount"),
+            i(sm, "totalGargCount"),
+        ));
         s.push(',');
     }
     s.push('\n');
@@ -502,7 +512,7 @@ pub fn explode(v: &Value, p: &Params) -> String {
             let mut min: Option<f64> = None;
             for (idx, val) in vals.iter().enumerate() {
                 if let Some(x) = val {
-                    if min.map_or(true, |m| *x <= m) {
+                    if min.is_none_or(|m| *x <= m) {
                         min = Some(*x);
                         min_idx = Some(idx);
                     }
@@ -556,8 +566,8 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 let idx = (tick - start) as usize;
                 let li = &infos[idx];
                 let sq = sqs.get(idx);
-                let explode = (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64
-                    * 300.0;
+                let explode =
+                    (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64 * 300.0;
                 let hp = i(li, "hpLoss") as f64;
                 let r = repeat as f64;
                 loss.push(Some((explode + hp) / r));
@@ -607,19 +617,14 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         "dance慢"
     };
 
-    let require: BTreeSet<i32> = p
-        .require
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let require: BTreeSet<i32> = p.require.clone().unwrap_or_default().into_iter().collect();
     let ban: BTreeSet<i32> = p.ban.clone().unwrap_or_default().into_iter().collect();
 
     let fmt_cell = |mean: f64, se: f64| -> String {
         if show_std {
             format_mean_std(mean, se, "%", 3)
         } else {
-            format!("{:.3}%", mean)
+            format!("{:.3}%", no_neg_zero(mean, 3))
         }
     };
 
@@ -642,7 +647,11 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         if huge { "旗帜波" } else { "普通波" },
         if activate { "激活" } else { "分离" },
         dance_str,
-        if natural { "自然出怪" } else { "均匀出怪" },
+        if natural {
+            "自然出怪"
+        } else {
+            "均匀出怪"
+        },
     ));
     s.push_str(&format!(
         "必出类型: {}\n",
@@ -654,13 +663,17 @@ pub fn refresh(v: &Value, p: &Params) -> String {
     // wave has actions (matches the terminal formatter).
     let any_actions = headers
         .iter()
-        .any(|h| h.as_array().map_or(false, |a| !a.is_empty()));
+        .any(|h| h.as_array().is_some_and(|a| !a.is_empty()));
     if any_actions {
         s.push(',');
         for h in headers {
             let descs: Vec<String> = h
                 .as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             s.push_str(&descs.join(" "));
             s.push(',');
@@ -688,7 +701,7 @@ pub fn refresh(v: &Value, p: &Params) -> String {
     s.push('\n');
 
     // One row per composition (shared across waves), ordered by descending total.
-    for comp in refresh_comps(cols) {
+    for comp in refresh_comps(cols, &total_rows) {
         let set: BTreeSet<i32> = comp.key.iter().copied().collect();
         s.push_str(&zombie_types_to_names(&set, "　"));
         s.push(',');
@@ -701,7 +714,7 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         let (tm, tse) = total_rows
             .get(&comp.key)
             .copied()
-            .unwrap_or((comp.total, 0.0));
+            .expect("refresh total row missing for composition");
         s.push_str(&fmt_cell(tm, tse));
         s.push('\n');
     }
@@ -732,12 +745,14 @@ fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32
 struct RefreshComp {
     key: Vec<i32>,
     cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
-    total: f64,                     // summed mean% across columns
 }
 
 /// Aligns compositions across columns in a single pass (compositions are shared,
-/// keyed by sorted type set), ordered by descending total rate.
-fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
+/// keyed by sorted type set), ordered by descending displayed 总计 rate.
+fn refresh_comps(
+    cols: &[Value],
+    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64)>,
+) -> Vec<RefreshComp> {
     use std::collections::HashMap;
     let n = cols.len();
     let mut idx: HashMap<Vec<i32>, usize> = HashMap::new();
@@ -752,17 +767,23 @@ fn refresh_comps(cols: &[Value]) -> Vec<RefreshComp> {
                 comps.push(RefreshComp {
                     key: key.clone(),
                     cells: vec![None; n],
-                    total: 0.0,
                 });
                 comps.len() - 1
             });
             comps[at].cells[ci] = Some((mean, se));
-            comps[at].total += mean;
         }
     }
     comps.sort_by(|a, b| {
-        b.total
-            .partial_cmp(&a.total)
+        total_rows
+            .get(&b.key)
+            .expect("refresh total row missing for composition")
+            .0
+            .partial_cmp(
+                &total_rows
+                    .get(&a.key)
+                    .expect("refresh total row missing for composition")
+                    .0,
+            )
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     comps
