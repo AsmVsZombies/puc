@@ -628,8 +628,8 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         }
     };
 
-    // 总计 column: emulator-computed summed-across-waves rates with a
-    // correlation-aware SE (waves share the round's roster).
+    // 总计 column: emulator-computed probability of at least one accident across
+    // the round's waves (1 - prod(1 - rate)) with a correlation-aware SE.
     let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
         (
             f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,

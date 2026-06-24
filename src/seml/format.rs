@@ -411,9 +411,9 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     let cols = arr(v, "cols");
     let headers = arr(v, "headers");
     let show_std = p.show_std;
-    // 总计 column: summed-across-waves rates with a correlation-aware SE,
-    // computed by the emulator (waves share the round's roster, so a marginal
-    // SE combination would be wrong).
+    // 总计 column: probability of at least one accident across the round's waves
+    // (1 - prod(1 - rate)) with a correlation-aware SE, computed by the emulator
+    // (waves share the round's roster, so a marginal SE combination would be wrong).
     let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
         (
             f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,

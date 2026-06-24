@@ -196,7 +196,9 @@ fn refresh_table_and_csv() {
         "roster/wave/total header missing: {body}"
     );
 
-    // 平均意外率 row: the 总计 cell is the sum of the per-wave cells.
+    // 平均意外率 row: the 总计 cell is the probability of at least one accident
+    // across the waves, 1 - prod(1 - rate). Per sample this is bounded by
+    // max(rates) <= total <= min(sum(rates), 1); averaging preserves the bounds.
     let avg = body
         .lines()
         .find(|l| l.starts_with("平均意外率,"))
@@ -207,12 +209,15 @@ fn refresh_table_and_csv() {
         .map(|c| c.trim_end_matches('%').parse::<f64>().expect("pct cell"))
         .collect();
     assert_eq!(cells.len(), 3, "expected w1,w2,total cells: {avg}");
-    // Each cell is rounded to 3 decimals, so sum-of-rounded vs rounded-sum may
-    // differ by a few thousandths; the tolerance only needs to catch gross errors.
+    // Cells are rounded to 3 decimals, so allow a small tolerance for the bounds.
+    let tol = 0.01;
+    assert!(cells[2] >= cells[0] - tol, "total < w1: {avg}");
+    assert!(cells[2] >= cells[1] - tol, "total < w2: {avg}");
     assert!(
-        (cells[0] + cells[1] - cells[2]).abs() < 0.01,
-        "total != sum of waves: {avg}"
+        cells[2] <= cells[0] + cells[1] + tol,
+        "total > sum of waves: {avg}"
     );
+    assert!(cells[2] <= 100.0 + tol, "total exceeds 100%: {avg}");
 }
 
 #[test]
@@ -252,6 +257,62 @@ PP 318 25 9
         .filter(|cell| cell.starts_with('w'))
         .collect();
     assert_eq!(labels, vec!["w1", "w3", "w3", "w2"]);
+}
+
+#[test]
+fn refresh_total_with_certain_empty_wave() {
+    // An empty wave spawns zombies but fires no cob, so curr_hp == init_hp and
+    // hp_ratio == 1.0. Under activate:true that makes accident_rate exactly 1.0
+    // (get_accident_rate's clamp boundary, where the raw value is 1 + eps). This
+    // exercises the rate >= 1 branch of the 1 - prod(1 - rate) total: log1p(-1)
+    // is -inf, so the total must resolve to 100% rather than NaN.
+    let dir = TmpDir::new("refresh_certain");
+    let seml_path = dir.path().join("certain.seml");
+    std::fs::write(
+        &seml_path,
+        "\
+scene:PE
+require:红白
+activate:true
+repeat:1
+
+w1 601
+",
+    )
+    .unwrap();
+
+    let stdout = run(&[
+        "seml",
+        "refresh",
+        seml_path.to_str().unwrap(),
+        "--csv",
+        dir.path().to_str().unwrap(),
+    ]);
+    assert!(!stdout.contains("NaN"), "NaN leaked into output: {stdout}");
+
+    let entries: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".csv"))
+        .collect();
+    assert_eq!(entries.len(), 1, "expected one CSV, got {entries:?}");
+    let body = read_csv_body(&dir.path().join(&entries[0]));
+    assert!(!body.contains("NaN"), "NaN leaked into csv: {body}");
+
+    let avg = body
+        .lines()
+        .find(|l| l.starts_with("平均意外率,"))
+        .expect("avg row");
+    let cells: Vec<f64> = avg
+        .trim_start_matches("平均意外率,")
+        .split(',')
+        .map(|c| c.trim_end_matches('%').parse::<f64>().expect("pct cell"))
+        .collect();
+    // Lone w1 column plus the 总计 total, both certain at 100%.
+    assert_eq!(cells.len(), 2, "expected w1,total cells: {avg}");
+    for cell in &cells {
+        assert!((cell - 100.0).abs() < 0.01, "expected 100%, got {cell}: {avg}");
+    }
 }
 
 #[test]
