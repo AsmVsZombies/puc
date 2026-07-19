@@ -22,7 +22,13 @@ fn e(line_num: usize, msg: &str, src: &str) -> String {
     if src.is_empty() {
         t!("seml_line_prefix", line = line_num, msg = msg).to_string()
     } else {
-        t!("seml_line_prefix_src", line = line_num, msg = msg, src = src).to_string()
+        t!(
+            "seml_line_prefix_src",
+            line = line_num,
+            msg = msg,
+            src = src
+        )
+        .to_string()
     }
 }
 
@@ -398,7 +404,10 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
             _ => {
                 return Err(e(
                     line_num,
-                    &t!("seml_protect_row_range", max = max_rows(&config.setting.scene)),
+                    &t!(
+                        "seml_protect_row_range",
+                        max = max_rows(&config.setting.scene)
+                    ),
                     &chars[0].to_string(),
                 ))
             }
@@ -411,7 +420,11 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
                     line_num,
                     &t!(
                         "seml_col_range",
-                        who = if is_normal { t!("seml_normal_plant") } else { t!("seml_cob") },
+                        who = if is_normal {
+                            t!("seml_normal_plant")
+                        } else {
+                            t!("seml_cob")
+                        },
                         min = min_col
                     ),
                     &chars[1].to_string(),
@@ -493,11 +506,7 @@ fn parse_bool_arg(
             Ok(Some(true))
         }
         "false" => Ok(None),
-        _ => Err(e(
-            line_num,
-            &t!("seml_value_bool", name = name),
-            &value,
-        )),
+        _ => Err(e(line_num, &t!("seml_value_bool", name = name), &value)),
     }
 }
 
@@ -592,7 +601,13 @@ fn parse_wave(config: &mut Config, line_num: usize, line: &str, avz_time: bool) 
     } else {
         match parse_natural(chop_prefix(wave_num_token, "w")) {
             Some(n) if (1..=99).contains(&n) => n,
-            _ => return Err(e(line_num, &t!("seml_wave_num_positive_int"), wave_num_token)),
+            _ => {
+                return Err(e(
+                    line_num,
+                    &t!("seml_wave_num_positive_int"),
+                    wave_num_token,
+                ))
+            }
         }
     };
     if (wave_num - 1) < prev_wave_num {
@@ -965,13 +980,7 @@ fn parse_fodder_args(
         if key == "choose" {
             match parse_natural(value) {
                 Some(n) if n >= 1 && n <= card_num => choose = Some(n),
-                _ => {
-                    return Err(e(
-                        line_num,
-                        &t!("seml_choose_range", max = card_num),
-                        value,
-                    ))
-                }
+                _ => return Err(e(line_num, &t!("seml_choose_range", max = card_num), value)),
             }
         } else if key == "waves" {
             let mut ws: Vec<i32> = Vec::new();

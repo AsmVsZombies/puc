@@ -169,10 +169,7 @@ fn run_calc(command: Command) -> Result<(), String> {
             zombies,
         } => calc::time::run(scene, kind, row, col, wave, roof_tail, zombies.as_deref()),
         Command::Extreme {
-            slow,
-            r#type,
-            walk,
-            ..
+            slow, r#type, walk, ..
         } => {
             let speed = if slow {
                 calc::extreme::Speed::Slow

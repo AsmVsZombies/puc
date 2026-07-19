@@ -45,7 +45,10 @@ pub fn serve() -> Result<(), String> {
             .serve(stdio())
             .await
             .map_err(|e| format!("serve: {e}"))?;
-        service.waiting().await.map_err(|e| format!("waiting: {e}"))?;
+        service
+            .waiting()
+            .await
+            .map_err(|e| format!("waiting: {e}"))?;
         Ok(())
     })
 }
@@ -221,7 +224,15 @@ impl PucServer {
         };
         let zombies = p.zombies.clone();
         finish(crate::capture(|| {
-            calc::coord::run(p.time, wave, kind, scene, p.roof_tail, x_override, zombies.as_deref())
+            calc::coord::run(
+                p.time,
+                wave,
+                kind,
+                scene,
+                p.roof_tail,
+                x_override,
+                zombies.as_deref(),
+            )
         }))
     }
 
@@ -244,7 +255,15 @@ impl PucServer {
         };
         let zombies = p.zombies.clone();
         finish(crate::capture(|| {
-            calc::time::run(scene, kind, p.row, p.col, wave, p.roof_tail, zombies.as_deref())
+            calc::time::run(
+                scene,
+                kind,
+                p.row,
+                p.col,
+                wave,
+                p.roof_tail,
+                zombies.as_deref(),
+            )
         }))
     }
 
@@ -318,9 +337,7 @@ impl PucServer {
         let strict = p.strict;
         let csv = p.csv.clone();
         if p.content.is_some() && p.file.is_some() {
-            return bad_args(
-                "`content`（内联 SEML）与 `file`（路径）不能同时提供".to_string(),
-            );
+            return bad_args("`content`（内联 SEML）与 `file`（路径）不能同时提供".to_string());
         }
         if let Some(text) = p.content.clone() {
             // Inline content has no file, so a directory CSV target is named after

@@ -285,11 +285,7 @@ fn seml_reuse_noloop() {
     let o = run(&["seml", "reuse", "tests/fixtures/reuse_noloop.seml"]);
     assert!(o.contains("seml reuse ncobs=4 loop=false"), "{o}");
     // Both cobs of w1's PP reuse at w4's PP, right at the recharge boundary.
-    assert_eq!(
-        o.matches("w1 1525 -> w4 341: 3475cs").count(),
-        2,
-        "{o}"
-    );
+    assert_eq!(o.matches("w1 1525 -> w4 341: 3475cs").count(), 2, "{o}");
     // Remaining recharge per cannon at sim end (sorted ascending, unclamped).
     assert!(o.contains("next: 1525 1525 3215 3215"), "{o}");
 }
@@ -298,7 +294,12 @@ fn seml_reuse_noloop() {
 fn seml_reuse_compact_all_ok() {
     // No reuse falls short of recharge -> compact drops the per-shot lines but keeps
     // the header, "all ok", and the `next:` detail.
-    let o = run(&["seml", "--compact", "reuse", "tests/fixtures/reuse_noloop.seml"]);
+    let o = run(&[
+        "seml",
+        "--compact",
+        "reuse",
+        "tests/fixtures/reuse_noloop.seml",
+    ]);
     assert!(o.contains("seml reuse ncobs=4 loop=false"), "{o}");
     assert!(o.contains("all ok"), "{o}");
     assert!(!o.contains("->"), "{o}");

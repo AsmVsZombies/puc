@@ -101,9 +101,8 @@ pub fn run_text(
     let parsed = parser::parse(text, strict)?;
     validate_protect(kind, parsed.config.setting.protect.as_deref())?;
 
-    let scenario =
-        serde_json::to_string(&parsed.config)
-            .map_err(|err| t!("seml_serialize_failed", err = err).to_string())?;
+    let scenario = serde_json::to_string(&parsed.config)
+        .map_err(|err| t!("seml_serialize_failed", err = err).to_string())?;
     let original_scene = parsed
         .config
         .setting
@@ -113,9 +112,8 @@ pub fn run_text(
     let params_json = build_params(kind, &parsed.params, original_scene).to_string();
 
     let result = pvz_emulator_sys::run(kind.as_str(), &scenario, &params_json)?;
-    let value: Value =
-        serde_json::from_str(&result)
-            .map_err(|err| t!("seml_parse_result_failed", err = err).to_string())?;
+    let value: Value = serde_json::from_str(&result)
+        .map_err(|err| t!("seml_parse_result_failed", err = err).to_string())?;
 
     match kind {
         SemlType::Pos => format::pos(&value, &parsed.params, compact),
@@ -193,7 +191,9 @@ fn validate_protect(kind: SemlType, protect: Option<&[ProtectPos]>) -> Result<()
 fn write_csv(target: &CsvTarget, body: &str) -> Result<PathBuf, String> {
     let path = if target.path.is_dir() {
         let ts = Local::now().format("%Y.%m.%d_%H.%M.%S");
-        target.path.join(format!("{} ({}) .csv", target.default_stem, ts))
+        target
+            .path
+            .join(format!("{} ({}) .csv", target.default_stem, ts))
     } else {
         target.path.to_path_buf()
     };
