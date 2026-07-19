@@ -188,6 +188,9 @@ coord_hdr_x:
 coord_hdr_full:
   en: "full"
   zh: "全伤"
+coord_not_full:
+  en: "not full"
+  zh: "不可全伤"
 coord_hdr_above:
   en: "above"
   zh: "收上"

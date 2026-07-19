@@ -17,6 +17,13 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn output_row<'a>(output: &'a str, key: &str) -> &'a str {
+    output
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(key))
+        .unwrap_or_else(|| panic!("missing row {key} in:\n{output}"))
+}
+
 #[test]
 fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
@@ -111,6 +118,109 @@ fn coord_back_doom_matches() {
     assert!(o.contains("6.35~10"), "{o}");
     assert!(o.contains("6.4~10"), "{o}");
     assert!(o.contains("6.95~10"), "{o}");
+}
+
+#[test]
+fn coord_damage_range_boundaries() {
+    for (key, boundary) in [
+        ("pole", 764),
+        ("zomboni", 800),
+        ("catapult", 800),
+        ("gargantuar", 817),
+    ] {
+        let at_boundary = boundary.to_string();
+        let o = run(&["coord", "0", "--x", &at_boundary, "--zombies", key]);
+        let row = output_row(&o, key);
+        assert!(row.contains('√'), "{row}");
+        assert!(!row.contains("不可全伤"), "{row}");
+        assert_eq!(row.matches('—').count(), 0, "{row}");
+
+        let outside = (boundary + 1).to_string();
+        let o = run(&["coord", "0", "--x", &outside, "--zombies", key]);
+        let row = output_row(&o, key);
+        assert!(row.contains("不可全伤"), "{row}");
+        assert_eq!(row.matches('—').count(), 3, "{row}");
+    }
+}
+
+#[test]
+fn coord_partial_damage_range_is_not_full() {
+    let o = run(&["coord", "0", "--x", "817,818", "--zombies", "gargantuar"]);
+    let row = output_row(&o, "gargantuar");
+    assert!(row.contains("不可全伤"), "{row}");
+    assert_eq!(row.matches('—').count(), 3, "{row}");
+}
+
+#[test]
+fn coord_not_full_applies_to_doom_and_english() {
+    let o = run(&[
+        "coord",
+        "0",
+        "--kind",
+        "doom",
+        "--x",
+        "818",
+        "--zombies",
+        "gargantuar",
+    ]);
+    let row = output_row(&o, "gargantuar");
+    assert!(row.contains("不可全伤"), "{row}");
+    assert_eq!(row.matches('—').count(), 7, "{row}");
+
+    let o = run(&[
+        "--lang",
+        "en",
+        "coord",
+        "0",
+        "--x",
+        "818",
+        "--zombies",
+        "gargantuar",
+    ]);
+    assert!(output_row(&o, "gargantuar").contains("not full"), "{o}");
+}
+
+#[test]
+fn normal_and_flag_full_damage_times_match_for_zero_offset_types() {
+    let zombies = "pole,zomboni,catapult,gargantuar";
+    let normal = run(&[
+        "time",
+        "pe",
+        "cob",
+        "2",
+        "9",
+        "--wave",
+        "normal",
+        "--zombies",
+        zombies,
+    ]);
+    let flag = run(&[
+        "time",
+        "pe",
+        "cob",
+        "2",
+        "9",
+        "--wave",
+        "flag",
+        "--zombies",
+        zombies,
+    ]);
+
+    for (key, expected_start) in [
+        ("pole", "359~"),
+        ("zomboni", "33~"),
+        ("catapult", "144~"),
+        ("gargantuar", "225~"),
+    ] {
+        for row in [output_row(&normal, key), output_row(&flag, key)] {
+            let ranges: Vec<&str> = row.split_whitespace().skip(1).collect();
+            assert_eq!(ranges.len(), 3, "{row}");
+            assert!(
+                ranges.iter().all(|range| range.starts_with(expected_start)),
+                "{row}"
+            );
+        }
+    }
 }
 
 #[test]

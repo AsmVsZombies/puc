@@ -36,7 +36,9 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 
 ### `puc coord`: 落点计算器
 
-给定发炮时间，输出各僵尸的落点 x 区间与全伤落点列区间。
+给定发炮时间，输出各僵尸的落点 x 区间与全伤落点列区间。仅当整批僵尸的
+坐标范围都处于可伤域时才输出落点；否则“全伤”栏显示“不可全伤”，各落点
+列显示 `—`。
 
 ```sh
 puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
@@ -44,6 +46,9 @@ puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
 ```
 
 `--kind doom` 计算核武落点：命中范围上下各 3 行，输出 7 列（收上3…收本…收下3）。
+
+旗帜波通常在普通波坐标上增加 40px；撑杆、冰车、投篮和巨人是例外，其旗帜
+波坐标与普通波相同。潜水、海豚和矿工使用各自的旗帜波位置表。
 
 ### `puc time`: 时机计算器
 

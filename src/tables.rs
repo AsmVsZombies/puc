@@ -96,7 +96,6 @@ struct Over {
     def_y: Option<(i32, i32)>,
     h: Option<i32>,
     min_cs: Option<(Option<i32>, Option<i32>)>,
-    flag: Option<FlagMode>,
 }
 const NONE_OVER: Over = Over {
     dmg_range: None,
@@ -104,41 +103,47 @@ const NONE_OVER: Over = Over {
     def_y: None,
     h: None,
     min_cs: None,
-    flag: None,
 };
 
-// (key, base ZombieType, flag mode for the *primary* row, override). Order matches the sheet.
-struct Spec(&'static str, ZombieType, FlagMode, Over);
+// (key, base ZombieType, optional non-offset flag mode, override). Normal offset variants
+// take their offset from assets/data.csv so the value has a single source of truth.
+// Order matches the sheet.
+struct Spec(&'static str, ZombieType, Option<FlagMode>, Over);
 
 fn specs() -> Vec<Spec> {
     use FlagMode::*;
     use ZombieType::*;
     vec![
-        Spec("regular", Regular, Offset(40), NONE_OVER),
-        Spec("regular_dc_fast", DCFast, Offset(40), NONE_OVER),
-        Spec("regular_dc_slow", DCSlow, Offset(40), NONE_OVER),
-        Spec("pole", PoleVaulting, Offset(40), NONE_OVER),
-        Spec("newspaper", Newspaper, Offset(40), NONE_OVER),
-        Spec("door", ScreenDoor, Offset(40), NONE_OVER),
-        Spec("football", Football, Offset(40), NONE_OVER),
-        Spec("dancing", Dancing, Offset(40), NONE_OVER),
-        Spec("snorkel", Snorkel, Column("snorkel_flag"), NONE_OVER),
-        Spec("zomboni", Zomboni, Offset(40), NONE_OVER),
-        Spec("dolphin", DolphinRider, Column("dolphin_flag"), NONE_OVER),
-        Spec("jack", JackInTheBox, Offset(40), NONE_OVER),
-        Spec("balloon", Balloon, Offset(40), NONE_OVER),
-        Spec("digger", Digger, Column("digger_flag"), NONE_OVER),
-        Spec("pogo", Pogo, Offset(40), NONE_OVER),
-        Spec("ladder", Ladder, Offset(40), NONE_OVER),
-        Spec("catapult", Catapult, Offset(40), NONE_OVER),
-        Spec("gargantuar", Gargantuar, Offset(40), NONE_OVER),
-        Spec("flag", Flag, FlagOnly, NONE_OVER),
+        Spec("regular", Regular, None, NONE_OVER),
+        Spec("regular_dc_fast", DCFast, None, NONE_OVER),
+        Spec("regular_dc_slow", DCSlow, None, NONE_OVER),
+        Spec("pole", PoleVaulting, None, NONE_OVER),
+        Spec("newspaper", Newspaper, None, NONE_OVER),
+        Spec("door", ScreenDoor, None, NONE_OVER),
+        Spec("football", Football, None, NONE_OVER),
+        Spec("dancing", Dancing, None, NONE_OVER),
+        Spec("snorkel", Snorkel, Some(Column("snorkel_flag")), NONE_OVER),
+        Spec("zomboni", Zomboni, None, NONE_OVER),
+        Spec(
+            "dolphin",
+            DolphinRider,
+            Some(Column("dolphin_flag")),
+            NONE_OVER,
+        ),
+        Spec("jack", JackInTheBox, None, NONE_OVER),
+        Spec("balloon", Balloon, None, NONE_OVER),
+        Spec("digger", Digger, Some(Column("digger_flag")), NONE_OVER),
+        Spec("pogo", Pogo, None, NONE_OVER),
+        Spec("ladder", Ladder, None, NONE_OVER),
+        Spec("catapult", Catapult, None, NONE_OVER),
+        Spec("gargantuar", Gargantuar, None, NONE_OVER),
+        Spec("flag", Flag, Some(FlagOnly), NONE_OVER),
         // Terrain / state variants reuse a base position column with tweaks; each keeps its
         // base zombie's flag behavior (availability is driven by min_cs per wave).
         Spec(
             "duck",
             Regular,
-            Offset(40),
+            None,
             Over {
                 h: Some(-40),
                 ..NONE_OVER
@@ -147,7 +152,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "duck_dc_fast",
             DCFast,
-            Offset(40),
+            None,
             Over {
                 h: Some(-40),
                 ..NONE_OVER
@@ -156,7 +161,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "duck_dc_slow",
             DCSlow,
-            Offset(40),
+            None,
             Over {
                 h: Some(-40),
                 ..NONE_OVER
@@ -165,7 +170,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "snorkel_ashore",
             Snorkel,
-            Column("snorkel_flag"),
+            Some(Column("snorkel_flag")),
             Over {
                 h: Some(0),
                 ..NONE_OVER
@@ -174,7 +179,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "digger_reverse",
             Digger,
-            Column("digger_flag"),
+            Some(Column("digger_flag")),
             Over {
                 dmg_range: Some((9, 758)),
                 def_x: Some((42, 70)),
@@ -185,7 +190,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "duck_flag",
             Flag,
-            FlagOnly,
+            Some(FlagOnly),
             Over {
                 h: Some(-40),
                 ..NONE_OVER
@@ -194,7 +199,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "dolphin_swim",
             DolphinRider,
-            Column("dolphin_flag"),
+            Some(Column("dolphin_flag")),
             Over {
                 dmg_range: Some((-99, 780)),
                 def_x: Some((20, 62)),
@@ -204,7 +209,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "balloon_ground",
             Balloon,
-            Offset(40),
+            None,
             Over {
                 h: Some(0),
                 ..NONE_OVER
@@ -213,7 +218,7 @@ fn specs() -> Vec<Spec> {
         Spec(
             "pogo_walk",
             Pogo,
-            Offset(40),
+            None,
             Over {
                 def_y: Some((17, 132)),
                 h: Some(16),
@@ -231,7 +236,7 @@ lazy_static::lazy_static! {
             Variant {
                 key,
                 pos_col: z.pos_col.clone(), // pos_col always comes from the base zombie
-                flag: ov.flag.unwrap_or(flag),
+                flag: flag.unwrap_or(FlagMode::Offset(z.flag_offset)),
                 min_cs_normal: ov.min_cs.map(|m| m.0).unwrap_or(z.min_cs_normal),
                 min_cs_flag: ov.min_cs.map(|m| m.1).unwrap_or(z.min_cs_flag),
                 dmg_range: ov.dmg_range.unwrap_or(z.dmg_range),
@@ -299,5 +304,27 @@ mod tests {
         assert_eq!(garg.pos_col, "gargantuar");
         assert_eq!(garg.dmg_range, (-149, 817));
         assert_eq!(garg.def_x, (-17, 108));
+    }
+
+    #[test]
+    fn flag_offsets_come_from_zombie_data() {
+        for key in ["pole", "zomboni", "catapult", "gargantuar"] {
+            let variant = VARIANTS.iter().find(|v| v.key == key).unwrap();
+            assert!(
+                matches!(variant.flag, FlagMode::Offset(0)),
+                "{key} should have zero flag offset"
+            );
+        }
+
+        let regular = VARIANTS.iter().find(|v| v.key == "regular").unwrap();
+        assert!(matches!(regular.flag, FlagMode::Offset(40)));
+        assert_eq!(zmc::zombie_data(ZombieType::GigaGargantuar).flag_offset, 0);
+
+        let snorkel = VARIANTS.iter().find(|v| v.key == "snorkel").unwrap();
+        let dolphin = VARIANTS.iter().find(|v| v.key == "dolphin").unwrap();
+        let digger = VARIANTS.iter().find(|v| v.key == "digger").unwrap();
+        assert!(matches!(snorkel.flag, FlagMode::Column("snorkel_flag")));
+        assert!(matches!(dolphin.flag, FlagMode::Column("dolphin_flag")));
+        assert!(matches!(digger.flag, FlagMode::Column("digger_flag")));
     }
 }
