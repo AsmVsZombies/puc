@@ -86,7 +86,7 @@ enum Command {
         /// 行走时间 (cs)；多个值表示多段行走时间
         walk: Vec<i32>,
     },
-    /// seml: 解析 seml 文件并运行对应模拟器, 输出整洁表格 (reuse 为用炮复用计算)
+    /// SEML 模拟与用炮复用；新建/修改建议 --strict；完整语法见 doc/seml.md（MCP: puc://docs/seml）
     Seml {
         /// 测试类型 (pos/smash/explode/refresh/pogo/survive/reuse)
         #[arg(value_enum)]
@@ -99,8 +99,8 @@ enum Command {
         /// 严格模式：遇到无法识别的头部行时报错而非跳过
         #[arg(long)]
         strict: bool,
-        /// 同时将 CSV 导出到 TARGET（文件路径，或目录则使用默认
-        /// "<stem> (timestamp).csv" 名）。默认关闭。
+        /// 同时将 CSV 导出到 TARGET（文件路径，或已存在目录则使用默认
+        /// "<stem> (timestamp) .csv" 名；reuse 忽略）。默认关闭。
         #[arg(long, value_name = "TARGET")]
         csv: Option<PathBuf>,
     },
@@ -114,6 +114,20 @@ enum Command {
         /// 用冰时机 (cs)
         #[arg(long, default_value_t = 1)]
         ice: i32,
+        /// 从给定时机起检查连续 300 个时机：back2/back3/front2/front3
+        #[arg(long, value_enum)]
+        find: Option<calc::ipp::FindTarget>,
+    },
+    /// 无冰分离：在 0..=600cs 内计算不伤巨人时全收快速僵尸的最早时机
+    Separate {
+        #[arg(long, value_enum, default_value_t = SceneArg::Pe)]
+        scene: SceneArg,
+        /// 屋顶炮尾列 (1..=8)，--scene re 时必填
+        #[arg(long)]
+        roof_tail: Option<i32>,
+        /// 筛选指定僵尸键，逗号分隔
+        #[arg(long)]
+        zombies: Option<String>,
     },
     /// 运行 MCP（模型上下文协议）stdio 服务器，将以上每个子命令暴露为工具。
     #[cfg(feature = "mcp")]
@@ -171,7 +185,13 @@ fn run_calc(command: Command) -> Result<(), String> {
             transition,
             wave_len,
             ice,
-        } => calc::ipp::run(transition, wave_len, ice),
+            find,
+        } => calc::ipp::run(transition, wave_len, ice, find),
+        Command::Separate {
+            scene,
+            roof_tail,
+            zombies,
+        } => calc::separate::run(scene, roof_tail, zombies.as_deref()),
         Command::Seml {
             r#type,
             file,

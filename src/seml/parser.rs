@@ -387,8 +387,8 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
         let is_normal = pos_token.ends_with('\'');
         let chopped = chop_suffix(pos_token, "'");
         let chars: Vec<char> = chopped.chars().collect();
-        if chars.len() < 2 {
-            return Err(e(line_num, &t!("seml_need_protect_row_col"), line));
+        if chars.len() != 2 || !chars.iter().all(|c| c.is_ascii_digit()) {
+            return Err(e(line_num, &t!("seml_invalid_protect_token"), pos_token));
         }
         let row = parse_natural(&chars[0].to_string());
         let col = parse_natural(&chars[1].to_string());
@@ -1277,5 +1277,14 @@ PP 225 25 9
         let text = "scene:PE\nZ 1 2 3\nw 601\nPP 225 25 9\n";
         let err = parse(text, false).map(|_| ()).unwrap_err();
         assert!(err.contains("未知符号"), "got: {err}");
+    }
+
+    #[test]
+    fn protect_rejects_trailing_garbage() {
+        rust_i18n::set_locale("zh");
+        let err = parse("scene:PE\nprotect:18abc\nw 601\n", false)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("保护位置格式"), "got: {err}");
     }
 }

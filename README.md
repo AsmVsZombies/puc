@@ -71,11 +71,27 @@ puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
 ### `puc ipp`: 热过渡
 
 给定热过渡时机，输出各区域炮的同收落点列区间。  
-加 `--wave-len` 时额外输出巨人坐标与炸虚落点。
+加 `--wave-len` 时额外输出巨人坐标与炸虚落点；再加 `--find` 可从给定
+时机起检查连续 300 个时机，寻找最早满足指定同收方式的时机。
 
 ```sh
 puc ipp <热过渡时机> [--wave-len 加速波波长] [--ice 冰时机]
+        [--find back2|back3|front2|front3]
+# 例：卡等效完美预判冰，从 400cs 起查后院收二
+puc ipp 400 --wave-len 601 --find back2
 ```
+
+### `puc separate`: 无冰分离
+
+计算炮不伤巨人时，全收各类快速僵尸上、本、下行的最早时机。只有整批坐标
+都进入可伤域后才会计为可全收；巨人尚未进入可伤域时则自然无需避伤。搜索
+窗口固定为 `0..=600cs`，`—` 表示该窗口内无解。
+
+```sh
+puc separate [--scene de|pe|re] [--roof-tail 1-8] [--zombies ...]
+```
+
+屋顶场合必须给出炮尾列；省略 `--scene` 时默认为后院。
 
 ### `puc seml`: SEML 模拟器
 
@@ -89,12 +105,15 @@ puc seml [--compact] [--strict] [--csv <目标>] <类型> <文件>
 | --- | --- |
 | `pos` | 坐标 / 到达时刻分布 |
 | `smash` | 红眼砸率 |
-| `explode` | 炮伤随时间变化 |
+| `explode` | 保护植物所受小丑爆炸与其他损伤 |
 | `refresh` | 刷新意外率 |
-| `pogo` | 跳跳全收范围 |
+| `pogo` | 全收跳跳所需的炮落点范围 |
+| `survive` | 各类僵尸受击率及受击/未受击均血 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 
-`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV。
+`--compact` 省略明细；`--strict` 遇未知头部时报错（默认跳过）；`--csv` 额外导出 CSV
+（`reuse` 忽略）。
+新建、修改或审计 SEML 时建议使用 `--strict`。
 
 完整语法：`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
 

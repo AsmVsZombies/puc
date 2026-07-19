@@ -13,13 +13,14 @@ pub mod string;
 pub mod types;
 pub mod zombie;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
 use clap::ValueEnum;
 use serde_json::{json, Value};
 
-use types::Params;
+use types::{Params, ProtectKind, ProtectPos};
 
 /// Where to write a CSV export. `path` is the user-supplied target: if it is an
 /// existing directory the file is named `<default_stem> (<timestamp>) .csv`
@@ -35,11 +36,11 @@ pub enum SemlType {
     Pos,
     /// 砸率（巨人砸炮率）
     Smash,
-    /// 炮伤（玉米炮爆炸伤害）
+    /// 炮伤（保护植物所受小丑爆炸与其他损伤）
     Explode,
     /// 刷新（出怪刷新意外率）
     Refresh,
-    /// 跳跳（跳跳收集范围）
+    /// 跳跳（全收跳跳所需的炮落点范围）
     Pogo,
     /// 存活（各僵尸类型受击率与受击/未受击均血）
     Survive,
@@ -98,6 +99,7 @@ pub fn run_text(
     }
 
     let parsed = parser::parse(text, strict)?;
+    validate_protect(kind, parsed.config.setting.protect.as_deref())?;
 
     let scenario =
         serde_json::to_string(&parsed.config)
@@ -137,6 +139,50 @@ pub fn run_text(
         };
         let out_path = write_csv(&target, &body)?;
         outln!("CSV written to {}", out_path.display());
+    }
+
+    Ok(())
+}
+
+fn validate_protect(kind: SemlType, protect: Option<&[ProtectPos]>) -> Result<(), String> {
+    let positions = protect.unwrap_or_default();
+
+    if matches!(kind, SemlType::Smash | SemlType::Explode) {
+        if positions.is_empty() {
+            return Err(t!("seml_protect_required", kind = kind.as_str()).to_string());
+        }
+
+        let mut rows = HashSet::new();
+        for pos in positions {
+            if !rows.insert(pos.row) {
+                return Err(t!(
+                    "seml_protect_duplicate_row",
+                    kind = kind.as_str(),
+                    row = pos.row
+                )
+                .to_string());
+            }
+        }
+    }
+
+    if matches!(kind, SemlType::Pogo) {
+        for (index, pos) in positions.iter().enumerate() {
+            let start = if pos.kind == ProtectKind::Cob {
+                pos.col - 1
+            } else {
+                pos.col
+            };
+            for prev in &positions[..index] {
+                let prev_start = if prev.kind == ProtectKind::Cob {
+                    prev.col - 1
+                } else {
+                    prev.col
+                };
+                if start <= prev.col && prev_start <= pos.col {
+                    return Err(t!("seml_pogo_protect_overlap").to_string());
+                }
+            }
+        }
     }
 
     Ok(())
@@ -211,4 +257,26 @@ fn build_params(kind: SemlType, p: &Params, original_scene: &str) -> Value {
         SemlType::Reuse => {}
     }
     Value::Object(obj)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cob(row: i32, col: i32) -> ProtectPos {
+        ProtectPos {
+            kind: ProtectKind::Cob,
+            row,
+            col,
+        }
+    }
+
+    #[test]
+    fn protect_constraints_follow_calculator_semantics() {
+        assert!(validate_protect(SemlType::Smash, None).is_err());
+        assert!(validate_protect(SemlType::Explode, Some(&[cob(1, 3), cob(1, 8)])).is_err());
+        assert!(validate_protect(SemlType::Pos, Some(&[cob(1, 3), cob(1, 8)])).is_ok());
+        assert!(validate_protect(SemlType::Pogo, Some(&[cob(1, 5), cob(2, 5)])).is_err());
+        assert!(validate_protect(SemlType::Pogo, Some(&[cob(1, 5), cob(2, 7)])).is_ok());
+    }
 }

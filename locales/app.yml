@@ -225,6 +225,9 @@ time_hdr_row:
 ipp_wave_len_nonnegative:
   en: "wave length should be >= 0"
   zh: "加速波波长应≥0"
+ipp_find_need_wave_len:
+  en: "ipp --find requires --wave-len"
+  zh: "ipp --find 需要同时提供 --wave-len"
 ipp_back:
   en: "back"
   zh: "后院"

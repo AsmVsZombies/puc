@@ -25,7 +25,7 @@ use crate::seml::{self, SemlType};
 
 /// Server-level orientation shown to MCP clients on connect.
 const INSTRUCTIONS: &str = "植物大战僵尸终极计算器 —— 玉米炮/核武落点与时机计算器、极限巨人坐标、\
-    热过渡落点计算、SEML 场景模拟器，以及有状态的拦截指令解释器。时间单位为厘秒 (cs)；列以炮为基准\
+    热过渡与无冰分离计算、SEML 场景模拟器，以及有状态的拦截指令解释器。时间单位为厘秒 (cs)；列以炮为基准\
     （x 列灰烬 = x+0.0875列炮）。工具输出纯文本；失败通过 isError 返回并附带诊断信息。完整语法参考以\
     资源形式暴露：读取 puc://docs/intercept 获取 puc_intercept 指令语法，读取 puc://docs/seml \
     获取 SEML 语法。";
@@ -141,6 +141,22 @@ struct IppParams {
     /// 用冰时机 (cs)。默认 1。
     #[serde(default)]
     ice: Option<i32>,
+    /// 自动查找目标："back2"、"back3"、"front2" 或 "front3"；从 transition 起检查连续 300 个时机。
+    #[serde(default)]
+    find: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SeparateParams {
+    /// 场地："de"（前院）、"pe"（泳池/后院）或 "re"（屋顶）。默认 "pe"。
+    #[serde(default)]
+    scene: Option<String>,
+    /// 屋顶炮尾列 1..=8。scene = "re" 时必填。
+    #[serde(default)]
+    roof_tail: Option<i32>,
+    /// 筛选指定僵尸键，逗号分隔：football、dancing、snorkel、dolphin、jack、digger、pogo、ladder、catapult。
+    #[serde(default)]
+    zombies: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -156,11 +172,11 @@ struct SemlParams {
     /// 精简输出（省略冗长明细）。默认 false。
     #[serde(default)]
     compact: bool,
-    /// 严格模式：遇到无法识别的头部行时报错而非跳过。默认 false。
+    /// 严格模式：遇到无法识别的头部行时报错而非跳过。新建/修改 SEML 时建议 true；默认 false。
     #[serde(default)]
     strict: bool,
-    /// 同时导出 CSV。值为文件路径，或目录则使用默认
-    /// "<stem> (timestamp).csv" 名。省略则跳过 CSV（默认）。
+    /// 同时导出 CSV。值为文件路径，或已存在目录则使用默认
+    /// "<stem> (timestamp) .csv" 名；reuse 忽略。省略则跳过 CSV（默认）。
     #[serde(default)]
     csv: Option<String>,
 }
@@ -258,16 +274,40 @@ impl PucServer {
 
     #[tool(
         name = "puc_ipp",
-        description = "热过渡：计算炸虚落点和同收冰车/矿工的落点范围。"
+        description = "热过渡：计算炸虚落点和同收冰车/矿工的落点范围；可自动查找指定同收方式的最早时机。"
     )]
     fn puc_ipp(&self, Parameters(p): Parameters<IppParams>) -> CallToolResult {
         let ice = p.ice.unwrap_or(1);
-        finish(crate::capture(|| calc::ipp::run(p.transition, p.wave_len, ice)))
+        let find = match p.find.as_deref() {
+            Some(v) => match req_enum::<calc::ipp::FindTarget>(v, "find") {
+                Ok(v) => Some(v),
+                Err(e) => return bad_args(e),
+            },
+            None => None,
+        };
+        finish(crate::capture(|| {
+            calc::ipp::run(p.transition, p.wave_len, ice, find)
+        }))
+    }
+
+    #[tool(
+        name = "puc_separate",
+        description = "无冰分离：在 0..=600cs 内计算炮不伤巨人时，全收快速僵尸上/本/下行的最早时机；— 表示窗口内无解。"
+    )]
+    fn puc_separate(&self, Parameters(p): Parameters<SeparateParams>) -> CallToolResult {
+        let scene = match opt_enum::<SceneArg>(p.scene.as_deref(), SceneArg::Pe, "scene") {
+            Ok(v) => v,
+            Err(e) => return bad_args(e),
+        };
+        let zombies = p.zombies.clone();
+        finish(crate::capture(|| {
+            calc::separate::run(scene, p.roof_tail, zombies.as_deref())
+        }))
     }
 
     #[tool(
         name = "puc_seml",
-        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或目录则使用 `<stem> (timestamp).csv` 名）。"
+        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或已存在目录则使用 `<stem> (timestamp) .csv` 名；`reuse` 忽略）。"
     )]
     fn puc_seml(&self, Parameters(p): Parameters<SemlParams>) -> CallToolResult {
         let kind = match req_enum::<SemlType>(&p.r#type, "type") {

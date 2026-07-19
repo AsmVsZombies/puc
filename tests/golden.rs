@@ -35,6 +35,33 @@ fn ipp_matches_sheet() {
     // 前院收二 7.425~8.5125, 收三 7.5125~8.375
     assert!(o.contains("7.425~8.5125"), "{o}");
     assert!(o.contains("7.5125~8.375"), "{o}");
+
+    let found = run(&["ipp", "400", "--wave-len", "601", "--find", "back2"]);
+    assert!(found.contains("start=400 result=433"), "{found}");
+}
+
+#[test]
+fn separate_respects_damage_domain() {
+    let o = run(&[
+        "separate",
+        "--scene",
+        "pe",
+        "--zombies",
+        "football,dancing,snorkel",
+    ]);
+    assert!(
+        output_row(&o, "football").contains("347      303      304"),
+        "{o}"
+    );
+    // Targets must be damageable; an as-yet invulnerable garg needs no avoidance.
+    assert!(
+        output_row(&o, "dancing").contains("85       85       85"),
+        "{o}"
+    );
+    assert!(
+        output_row(&o, "snorkel").contains("94       94       94"),
+        "{o}"
+    );
 }
 
 #[test]
