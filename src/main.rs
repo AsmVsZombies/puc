@@ -1,4 +1,4 @@
-use clap::{Parser as ClapParser, Subcommand};
+use clap::{Parser as ClapParser, Subcommand, ValueEnum};
 use puc::calc::{self, ExplodeKind, SceneArg, Wave};
 use puc::parser;
 use puc::seml::{self, SemlType};
@@ -13,6 +13,12 @@ struct Cli {
     lang: Option<String>,
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DocTopic {
+    Seml,
+    Intercept,
 }
 
 /// Resolve the output locale: `--lang` flag > `PUC_LANG` env > default "zh".
@@ -30,7 +36,7 @@ fn resolve_locale(flag: Option<&str>) -> &'static str {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 运行拦截指令（分号分隔可串联）
+    /// 运行拦截指令（分号分隔可串联）；完整语法：puc docs intercept
     Intercept {
         /// 指令字符串，例如 "pe; wave 1 400 800; delay 8.8"
         command: String,
@@ -86,7 +92,7 @@ enum Command {
         /// 行走时间 (cs)；多个值表示多段行走时间
         walk: Vec<i32>,
     },
-    /// SEML 模拟与用炮复用；新建/修改建议 --strict；完整语法见 doc/seml.md（MCP: puc://docs/seml）
+    /// SEML 模拟与用炮复用；新建/修改建议 --strict；完整语法：puc docs seml
     Seml {
         /// 测试类型 (pos/smash/explode/refresh/pogo/survive/reuse)
         #[arg(value_enum)]
@@ -128,6 +134,11 @@ enum Command {
         /// 筛选键，逗号分隔：football,dancing,snorkel,dolphin,jack,digger,pogo,ladder,catapult；前院不含水路类型，屋顶仅 football,jack,pogo,ladder,catapult
         #[arg(long)]
         zombies: Option<String>,
+    },
+    /// 输出编译进 puc 的离线文档
+    Docs {
+        #[arg(value_enum)]
+        topic: DocTopic,
     },
     /// 运行 MCP（模型上下文协议）stdio 服务器，将以上每个子命令暴露为工具。
     #[cfg(feature = "mcp")]
@@ -189,6 +200,16 @@ fn run_calc(command: Command) -> Result<(), String> {
             roof_tail,
             zombies,
         } => calc::separate::run(scene, roof_tail, zombies.as_deref()),
+        Command::Docs { topic } => {
+            print!(
+                "{}",
+                match topic {
+                    DocTopic::Seml => puc::docs::SEML,
+                    DocTopic::Intercept => puc::docs::INTERCEPT,
+                }
+            );
+            Ok(())
+        }
         Command::Seml {
             r#type,
             file,

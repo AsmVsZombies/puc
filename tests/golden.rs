@@ -37,6 +37,15 @@ fn output_row<'a>(output: &'a str, key: &str) -> &'a str {
 }
 
 #[test]
+fn docs_are_embedded_from_the_markdown_sources() {
+    assert_eq!(run(&["docs", "seml"]), include_str!("../doc/seml.md"));
+    assert_eq!(
+        run(&["docs", "intercept"]),
+        include_str!("../doc/intercept.md")
+    );
+}
+
+#[test]
 fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
     assert!(o.contains("garg_x=719.94"), "{o}");

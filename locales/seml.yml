@@ -226,8 +226,8 @@ seml_unknown_symbol:
   en: "unknown symbol"
   zh: "未知符号"
 seml_help_hint:
-  en: "%{symbol} (help: doc/seml.md; MCP: puc://docs/seml)"
-  zh: "%{symbol}（帮助：doc/seml.md；MCP：puc://docs/seml）"
+  en: "%{symbol} (help: puc docs seml; source: doc/seml.md; MCP: puc://docs/seml)"
+  zh: "%{symbol}（帮助：puc docs seml；源码：doc/seml.md；MCP：puc://docs/seml）"
 
 # ════════════════════════════════════════════════════════════════════════
 # SEML runner — I/O errors (src/seml/mod.rs)

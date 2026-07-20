@@ -34,8 +34,8 @@ const INTERCEPT_URI: &str = "puc://docs/intercept";
 const SEML_URI: &str = "puc://docs/seml";
 
 /// Grammar docs are baked into the binary so the server is self-contained.
-const INTERCEPT_DOC: &str = include_str!("../doc/intercept.md");
-const SEML_DOC: &str = include_str!("../doc/seml.md");
+const INTERCEPT_DOC: &str = crate::docs::INTERCEPT;
+const SEML_DOC: &str = crate::docs::SEML;
 
 /// Run the MCP stdio server, blocking until the client disconnects.
 pub fn serve() -> Result<(), String> {

@@ -32,7 +32,8 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 # delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=445
 ```
 
-完整语法：`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
+完整语法：`puc docs intercept`（离线 CLI）、`puc://docs/intercept`（MCP 资源）或
+[doc/intercept.md](doc/intercept.md)（源码）。
 
 ### `puc coord`: 落点计算器
 
@@ -120,7 +121,19 @@ puc seml [--compact] [--strict] [--csv <目标>] <类型> <文件>
 （`reuse` 忽略）。
 新建、修改或审计 SEML 时建议使用 `--strict`。
 
-完整语法：`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
+完整语法：`puc docs seml`（离线 CLI）、`puc://docs/seml`（MCP 资源）或
+[doc/seml.md](doc/seml.md)（源码）。
+
+### `puc docs`: 离线文档
+
+输出编译进 `puc.exe` 的完整 Markdown 文档，不依赖网络或当前工作目录：
+
+```sh
+puc docs seml
+puc docs intercept
+```
+
+需要保存为文件时可使用 shell 重定向，例如 `puc docs seml > seml.md`。
 
 ### `puc mcp-server`: MCP 服务端
 
