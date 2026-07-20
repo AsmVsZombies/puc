@@ -66,10 +66,14 @@ fn scene_key(scene: SceneArg) -> &'static str {
 }
 
 fn available_in_scene(key: &str, scene: SceneArg) -> bool {
+    scene_keys(scene).contains(&key)
+}
+
+fn scene_keys(scene: SceneArg) -> &'static [&'static str] {
     match scene {
-        SceneArg::Pe => SEPARATION_KEYS.contains(&key),
-        SceneArg::De => GROUND_KEYS.contains(&key),
-        SceneArg::Re => ROOF_KEYS.contains(&key),
+        SceneArg::Pe => SEPARATION_KEYS,
+        SceneArg::De => GROUND_KEYS,
+        SceneArg::Re => ROOF_KEYS,
     }
 }
 
@@ -147,6 +151,18 @@ pub fn run(scene: SceneArg, roof_tail: Option<i32>, zombies: Option<&str>) -> Re
         .iter()
         .find(|v| v.key == "gargantuar")
         .expect("gargantuar variant");
+    let selected: Vec<&Variant> = tables::select(zombies)
+        .into_iter()
+        .filter(|v| available_in_scene(v.key, scene))
+        .collect();
+    if selected.is_empty() {
+        return Err(t!(
+            "separate_no_supported_zombies",
+            scene = scene_key(scene),
+            keys = scene_keys(scene).join(",")
+        )
+        .to_string());
+    }
 
     out!(
         "separate scene={} window=0..={}",
@@ -165,10 +181,7 @@ pub fn run(scene: SceneArg, roof_tail: Option<i32>, zombies: Option<&str>) -> Re
         t!("coord_hdr_below")
     );
 
-    for v in tables::select(zombies) {
-        if !available_in_scene(v.key, scene) {
-            continue;
-        }
+    for v in selected {
         outln!(
             "  {:<16} {:<8} {:<8} {}",
             v.key,

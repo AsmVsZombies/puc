@@ -228,6 +228,9 @@ ipp_wave_len_nonnegative:
 ipp_find_need_wave_len:
   en: "ipp --find requires --wave-len"
   zh: "ipp --find 需要同时提供 --wave-len"
+ipp_find_range_overflow:
+  en: "ipp --find search range exceeds the supported time range"
+  zh: "ipp --find 搜索区间超出支持的时机范围"
 ipp_back:
   en: "back"
   zh: "后院"
@@ -252,6 +255,11 @@ ipp_same:
 ipp_below:
   en: "below"
   zh: "收下"
+
+# ── puc separate (无冰分离) ────────────────────────────────────────────
+separate_no_supported_zombies:
+  en: "no supported zombies selected for scene %{scene}; available keys: %{keys}"
+  zh: "场地 %{scene} 未选中支持的僵尸；可用键：%{keys}"
 
 # ── puc extreme + shared time guard ────────────────────────────────────
 extreme_need_walk:

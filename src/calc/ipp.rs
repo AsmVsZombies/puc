@@ -12,7 +12,7 @@
 //! whose virtual landing column lies inside the requested car/miner collection range.
 
 use super::{fmt_col, fmt_range};
-use crate::tables::{FAST, SLOW};
+use crate::tables::{self, Variant, FAST, SLOW};
 use clap::ValueEnum;
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -70,7 +70,10 @@ fn car_miner_range(
 }
 
 fn virtual_landing(transition: i32, wave_len: i32, ice: i32) -> (f32, f64) {
-    const EQUIV_V: i32 = 1;
+    const EQUIV_V: i64 = 1;
+    let transition = i64::from(transition);
+    let wave_len = i64::from(wave_len);
+    let ice = i64::from(ice);
     // Effective natural-speed garg time, accounting for freeze (399cs) + slow (counts half).
     let r3 = wave_len + ice - EQUIV_V; // ice moment
     let r4 = wave_len + transition; // transition moment
@@ -83,7 +86,8 @@ fn virtual_landing(transition: i32, wave_len: i32, ice: i32) -> (f32, f64) {
     } else {
         r4 as f64
     };
-    let garg_x = FAST.x_at("gargantuar", r9.trunc() as i32);
+    let lookup_time = r9.trunc().clamp(0.0, i32::MAX as f64) as i32;
+    let garg_x = FAST.x_at("gargantuar", lookup_time);
     let virtual_cob = (garg_x.floor() as f64 - 126.0) / 80.0;
     (garg_x, virtual_cob)
 }
@@ -96,9 +100,27 @@ fn collect_range(transition: i32, target: FindTarget) -> (f64, f64) {
     car_miner_range(car_fast, car_slow, miner_fast, miner_slow, target.offsets())
 }
 
+fn fully_damageable(v: &Variant, time: i32) -> bool {
+    let min_x = FAST.x_at(&v.pos_col, time).trunc() as i32;
+    let max_x = SLOW.x_at(&v.pos_col, time).trunc() as i32;
+    v.dmg_range.0 <= min_x && max_x <= v.dmg_range.1
+}
+
 fn find_transition(start: i32, wave_len: i32, ice: i32, target: FindTarget) -> Option<i32> {
+    let zomboni = tables::VARIANTS
+        .iter()
+        .find(|v| v.key == "zomboni")
+        .expect("zomboni variant");
+    let digger = tables::VARIANTS
+        .iter()
+        .find(|v| v.key == "digger")
+        .expect("digger variant");
+
     // The sheet tests 300 consecutive moments, beginning at the starting cs.
     (0..300).map(|delta| start + delta).find(|&transition| {
+        if !fully_damageable(zomboni, transition) || !fully_damageable(digger, transition) {
+            return false;
+        }
         let (_, virtual_cob) = virtual_landing(transition, wave_len, ice);
         let (lo, hi) = collect_range(transition, target);
         virtual_cob >= lo && virtual_cob <= hi
@@ -121,6 +143,9 @@ pub fn run(
             if wave_len < 0 {
                 return Err(t!("ipp_wave_len_nonnegative").to_string());
             }
+            transition
+                .checked_add(299)
+                .ok_or_else(|| t!("ipp_find_range_overflow").to_string())?;
             match find_transition(transition, wave_len, ice, target) {
                 Some(found) => {
                     outln!(

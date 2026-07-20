@@ -138,13 +138,13 @@ struct ExtremeParams {
 struct IppParams {
     /// 过渡时机，单位厘秒（>= 0）。
     transition: i32,
-    /// 加速波波长，单位厘秒（>= 0）。省略则跳过炸虚落点计算。
+    /// 加速波波长，单位厘秒（>= 0）。省略则跳过炸虚落点计算；设置 find 时必填。
     #[serde(default)]
     wave_len: Option<i32>,
     /// 用冰时机 (cs)。默认 1。
     #[serde(default)]
     ice: Option<i32>,
-    /// 自动查找目标："back2"、"back3"、"front2" 或 "front3"；从 transition 起检查连续 300 个时机。
+    /// 自动查找目标："back2"、"back3"、"front2" 或 "front3"；需要 wave_len，从 transition 起检查连续 300 个时机。
     #[serde(default)]
     find: Option<String>,
 }
@@ -157,7 +157,7 @@ struct SeparateParams {
     /// 屋顶炮尾列 1..=8。scene = "re" 时必填。
     #[serde(default)]
     roof_tail: Option<i32>,
-    /// 筛选指定僵尸键，逗号分隔：football、dancing、snorkel、dolphin、jack、digger、pogo、ladder、catapult。
+    /// 筛选指定僵尸键，逗号分隔：football、dancing、snorkel、dolphin、jack、digger、pogo、ladder、catapult。前院不含水路类型；屋顶仅支持 football、jack、pogo、ladder、catapult。
     #[serde(default)]
     zombies: Option<String>,
 }
@@ -203,7 +203,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_coord",
-        description = "落点计算器：给定开火时机，对每种僵尸类型计算收上/本/下行的落点列范围。"
+        description = "落点计算器：给定开火时机，计算每种僵尸收上/本/下行的全伤落点列范围；整批坐标未完全进入可伤域时显示‘不可全伤’，所有落点为 —。"
     )]
     fn puc_coord(&self, Parameters(p): Parameters<CoordParams>) -> CallToolResult {
         let wave = match opt_enum::<Wave>(p.wave.as_deref(), Wave::Normal, "wave") {
@@ -293,7 +293,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_ipp",
-        description = "热过渡：计算炸虚落点和同收冰车/矿工的落点范围；可自动查找指定同收方式的最早时机。"
+        description = "热过渡：计算炸虚落点和同收冰车/矿工的落点范围；设置 find 与必需的 wave_len 可自动查找指定同收方式的最早时机。"
     )]
     fn puc_ipp(&self, Parameters(p): Parameters<IppParams>) -> CallToolResult {
         let ice = p.ice.unwrap_or(1);

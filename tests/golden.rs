@@ -17,6 +17,18 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn run_error(args: &[&str]) -> (String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_puc"))
+        .args(args)
+        .output()
+        .expect("run puc");
+    assert!(!out.status.success(), "puc {args:?} unexpectedly succeeded");
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
 fn output_row<'a>(output: &'a str, key: &str) -> &'a str {
     output
         .lines()
@@ -41,6 +53,16 @@ fn ipp_matches_sheet() {
 }
 
 #[test]
+fn ipp_find_requires_damageable_targets_and_bounded_range() {
+    let found = run(&["ipp", "0", "--wave-len", "0", "--find", "back2"]);
+    assert!(found.contains("start=0 result=104"), "{found}");
+
+    let (stdout, stderr) = run_error(&["ipp", "2147483647", "--wave-len", "0", "--find", "back2"]);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("搜索区间超出支持的时机范围"), "{stderr}");
+}
+
+#[test]
 fn separate_respects_damage_domain() {
     let o = run(&[
         "separate",
@@ -62,6 +84,11 @@ fn separate_respects_damage_domain() {
         output_row(&o, "snorkel").contains("94       94       94"),
         "{o}"
     );
+
+    let (stdout, stderr) = run_error(&["separate", "--zombies", "pole"]);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("未选中支持的僵尸"), "{stderr}");
+    assert!(stderr.contains("football,dancing,snorkel"), "{stderr}");
 }
 
 #[test]

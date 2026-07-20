@@ -72,7 +72,8 @@ puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
 
 给定热过渡时机，输出各区域炮的同收落点列区间。  
 加 `--wave-len` 时额外输出巨人坐标与炸虚落点；再加 `--find` 可从给定
-时机起检查连续 300 个时机，寻找最早满足指定同收方式的时机。
+时机起检查连续 300 个时机，寻找最早满足指定同收方式的时机。使用
+`--find` 时必须同时提供 `--wave-len`。
 
 ```sh
 puc ipp <热过渡时机> [--wave-len 加速波波长] [--ice 冰时机]
@@ -92,6 +93,10 @@ puc separate [--scene de|pe|re] [--roof-tail 1-8] [--zombies ...]
 ```
 
 屋顶场合必须给出炮尾列；省略 `--scene` 时默认为后院。
+
+`--zombies` 可用键为 `football,dancing,snorkel,dolphin,jack,digger,pogo,ladder,catapult`。
+前院不含 `snorkel,dolphin`；屋顶仅支持 `football,jack,pogo,ladder,catapult`。
+筛选后没有任何适用类型时命令会报错，而不是输出空表。
 
 ### `puc seml`: SEML 模拟器
 

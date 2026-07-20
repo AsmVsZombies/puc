@@ -35,7 +35,7 @@ enum Command {
         /// 指令字符串，例如 "pe; wave 1 400 800; delay 8.8"
         command: String,
     },
-    /// 落点计算器：给定开火时机，对每种僵尸类型计算收上/本/下行的落点列范围
+    /// 落点计算器：计算各相对行的全伤落点；不可全伤时各落点显示 —
     Coord {
         /// 开火时机 (cs)
         time: i32,
@@ -108,13 +108,13 @@ enum Command {
     Ipp {
         /// 热过渡时机 (cs)
         transition: i32,
-        /// 加速波波长 (cs)。省略则跳过炸虚落点计算。
+        /// 加速波波长 (cs)。省略则跳过炸虚落点计算；使用 --find 时必填。
         #[arg(long)]
         wave_len: Option<i32>,
         /// 用冰时机 (cs)
         #[arg(long, default_value_t = 1)]
         ice: i32,
-        /// 从给定时机起检查连续 300 个时机：back2/back3/front2/front3
+        /// 从给定时机起检查连续 300 个时机；需要 --wave-len：back2/back3/front2/front3
         #[arg(long, value_enum)]
         find: Option<calc::ipp::FindTarget>,
     },
@@ -125,7 +125,7 @@ enum Command {
         /// 屋顶炮尾列 (1..=8)，--scene re 时必填
         #[arg(long)]
         roof_tail: Option<i32>,
-        /// 筛选指定僵尸键，逗号分隔
+        /// 筛选键，逗号分隔：football,dancing,snorkel,dolphin,jack,digger,pogo,ladder,catapult；前院不含水路类型，屋顶仅 football,jack,pogo,ladder,catapult
         #[arg(long)]
         zombies: Option<String>,
     },
