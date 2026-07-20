@@ -41,9 +41,9 @@ enum Command {
         /// 指令字符串，例如 "pe; wave 1 400 800; delay 8.8"
         command: String,
     },
-    /// 落点计算器：计算各相对行的全伤落点；不可全伤时各落点显示 —
+    /// 落点计算器：给定爆炸生效时机计算各相对行的全伤落点；不可全伤时各落点显示 —
     Coord {
-        /// 开火时机 (cs)
+        /// 炮或毁灭菇的爆炸生效时机 (cs)
         time: i32,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
@@ -51,17 +51,22 @@ enum Command {
         kind: ExplodeKind,
         #[arg(long, value_enum, default_value_t = SceneArg::Pe)]
         scene: SceneArg,
-        /// 屋顶炮尾列 (1..=8)，--scene re 时必填
+        /// 屋顶炮尾列 (1..=8)，--scene re --kind cob 时必填；doom 不需要
         #[arg(long)]
         roof_tail: Option<i32>,
         /// 覆盖僵尸 x 范围："x" 或 "min,max"
         #[arg(long)]
         x: Option<String>,
-        /// 筛选指定僵尸键，逗号分隔
+        /// 筛选指定僵尸键，逗号分隔；未知键静默忽略
+        ///
+        /// 有效键：regular,regular_dc_fast,regular_dc_slow,pole,newspaper,door,
+        /// football,dancing,snorkel,zomboni,dolphin,jack,balloon,digger,pogo,
+        /// ladder,catapult,gargantuar,flag,duck,duck_dc_fast,duck_dc_slow,
+        /// snorkel_ashore,digger_reverse,duck_flag,dolphin_swim,balloon_ground,pogo_walk
         #[arg(long)]
         zombies: Option<String>,
     },
-    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的开火时机窗口。
+    /// 时机计算器：给定固定炮/核落点，计算可全伤各行整批僵尸的爆炸生效时机窗口。
     Time {
         #[arg(value_enum)]
         scene: SceneArg,
@@ -73,8 +78,15 @@ enum Command {
         col: f64,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
+        /// 屋顶炮尾列 (1..=8)，scene=re 且 kind=cob 时必填；doom 不需要
         #[arg(long)]
         roof_tail: Option<i32>,
+        /// 筛选指定僵尸键，逗号分隔；未知键静默忽略
+        ///
+        /// 有效键：regular,regular_dc_fast,regular_dc_slow,pole,newspaper,door,
+        /// football,dancing,snorkel,zomboni,dolphin,jack,balloon,digger,pogo,
+        /// ladder,catapult,gargantuar,flag,duck,duck_dc_fast,duck_dc_slow,
+        /// snorkel_ashore,digger_reverse,duck_flag,dolphin_swim,balloon_ground,pogo_walk
         #[arg(long)]
         zombies: Option<String>,
     },

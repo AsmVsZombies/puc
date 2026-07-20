@@ -37,7 +37,7 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 
 ### `puc coord`: 落点计算器
 
-给定发炮时间，输出各僵尸的落点 x 区间与全伤落点列区间。仅当整批僵尸的
+给定炮或毁灭菇的爆炸生效时机，输出各僵尸的 x 区间与全伤落点列区间。仅当整批僵尸的
 坐标范围都处于可伤域时才输出落点；否则“全伤”栏显示“不可全伤”，各落点
 列显示 `—`。
 
@@ -47,13 +47,26 @@ puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
 ```
 
 `--kind doom` 计算核武落点：命中范围上下各 3 行，输出 7 列（收上3…收本…收下3）。
+屋顶炮必须提供 `--roof-tail`；毁灭菇不需要炮尾列。
 
 旗帜波通常在普通波坐标上增加 40px；撑杆、冰车、投篮和巨人是例外，其旗帜
 波坐标与普通波相同。潜水、海豚和矿工使用各自的旗帜波位置表。
 
+`coord/time --zombies` 支持以下 28 个键：
+
+```text
+regular,regular_dc_fast,regular_dc_slow,pole,newspaper,door,football,dancing,
+snorkel,zomboni,dolphin,jack,balloon,digger,pogo,ladder,catapult,gargantuar,
+flag,duck,duck_dc_fast,duck_dc_slow,snorkel_ashore,digger_reverse,duck_flag,
+dolphin_swim,balloon_ground,pogo_walk
+```
+
+`flag` 和 `duck_flag` 仅在旗帜波有结果。未知键会被静默忽略；如果所有键都不匹配，
+命令只输出表头。
+
 ### `puc time`: 时机计算器
 
-落点计算器的逆运算：给定落点，输出收取各行僵尸的发炮时间区间。
+落点计算器的逆运算：给定爆炸落点，输出能够全伤各行整批僵尸的爆炸生效时机区间。
 
 ```sh
 puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8] [--zombies ...]
@@ -61,7 +74,7 @@ puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8
 
 ### `puc extreme`: 快慢速计算器
 
-计算快速/慢速巨人（或跳跳、顶车）在给定行走时间后的坐标，并给出对应全收落点列。
+计算快速/慢速巨人、梯子或小丑在给定行走时间后的坐标，并给出对应全收落点列。
 
 ```sh
 puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
@@ -137,7 +150,8 @@ puc docs intercept
 
 ### `puc mcp-server`: MCP 服务端
 
-将所有子命令作为工具暴露，通过标准 stdio 提供 MCP 服务。
+将各计算子命令作为工具暴露，通过标准 stdio 提供 MCP 服务；SEML 和 intercept
+完整文档则作为 MCP 资源提供。
 
 ## 致谢
 

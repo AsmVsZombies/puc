@@ -1,6 +1,6 @@
 //! `puc coord` — 落点计算器 (landing-point calculator).
 //!
-//! Given a wave + firing time, for each zombie variant look up its x-range `[fast, slow]`
+//! Given a wave + explosion-effect time, for each zombie variant look up its x-range `[fast, slow]`
 //! at that time and report the cob/doom landing-column window (per hit-row-relation
 //! above/same/below in the chosen scene) that fully damages it, plus a 全伤 flag.
 

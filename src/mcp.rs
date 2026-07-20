@@ -70,7 +70,7 @@ struct InterceptParams {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct CoordParams {
-    /// 开火时机，单位厘秒（>= 0）。
+    /// 炮或毁灭菇的爆炸生效时机，单位厘秒（>= 0）。
     time: i32,
     /// 波类型："normal" 或 "flag"。默认 "normal"。
     #[serde(default)]
@@ -82,17 +82,17 @@ struct CoordParams {
     /// 场地："de"（前院）、"pe"（泳池/后院）、"re"（屋顶）。默认 "pe"。
     #[serde(default)]
     scene: Option<String>,
-    /// 屋顶炮尾列 1..=8。scene = "re" 时必填。
+    /// 屋顶炮尾列 1..=8。scene = "re" 且 kind = "cob" 时必填；doom 不需要。
     #[serde(default)]
     roof_tail: Option<i32>,
     /// 覆盖僵尸 x 范围："x"（单值）或 "min,max"。
     #[serde(default)]
     x: Option<String>,
-    /// 筛选指定僵尸键，逗号分隔。有效键：regular, regular_dc_fast,
+    /// 筛选指定僵尸键，逗号分隔；未知键静默忽略。有效键：regular, regular_dc_fast,
     /// regular_dc_slow, pole, newspaper, door, football, dancing, snorkel,
-    /// zomboni, dolphin, jack, balloon, digger, digger_reverse, pogo, ladder,
-    /// catapult, gargantuar, duck, duck_dc_fast, duck_dc_slow, snorkel_ashore,
-    /// dolphin_swim, balloon_ground, pogo_walk（可用键随场地/工具而异）。
+    /// zomboni, dolphin, jack, balloon, digger, pogo, ladder, catapult, gargantuar,
+    /// flag, duck, duck_dc_fast, duck_dc_slow, snorkel_ashore, digger_reverse,
+    /// duck_flag, dolphin_swim, balloon_ground, pogo_walk。flag/duck_flag 仅旗帜波有效。
     #[serde(default)]
     zombies: Option<String>,
 }
@@ -110,14 +110,14 @@ struct TimeParams {
     /// 波类型："normal" 或 "flag"。默认 "normal"。
     #[serde(default)]
     wave: Option<String>,
-    /// 屋顶炮尾列 1..=8。scene = "re" 时必填。
+    /// 屋顶炮尾列 1..=8。scene = "re" 且 kind = "cob" 时必填；doom 不需要。
     #[serde(default)]
     roof_tail: Option<i32>,
-    /// 筛选指定僵尸键，逗号分隔。有效键：regular, regular_dc_fast,
+    /// 筛选指定僵尸键，逗号分隔；未知键静默忽略。有效键：regular, regular_dc_fast,
     /// regular_dc_slow, pole, newspaper, door, football, dancing, snorkel,
-    /// zomboni, dolphin, jack, balloon, digger, digger_reverse, pogo, ladder,
-    /// catapult, gargantuar, duck, duck_dc_fast, duck_dc_slow, snorkel_ashore,
-    /// dolphin_swim, balloon_ground, pogo_walk（可用键随场地/工具而异）。
+    /// zomboni, dolphin, jack, balloon, digger, pogo, ladder, catapult, gargantuar,
+    /// flag, duck, duck_dc_fast, duck_dc_slow, snorkel_ashore, digger_reverse,
+    /// duck_flag, dolphin_swim, balloon_ground, pogo_walk。flag/duck_flag 仅旗帜波有效。
     #[serde(default)]
     zombies: Option<String>,
 }
@@ -203,7 +203,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_coord",
-        description = "落点计算器：给定开火时机，计算每种僵尸收上/本/下行的全伤落点列范围；整批坐标未完全进入可伤域时显示‘不可全伤’，所有落点为 —。"
+        description = "落点计算器：给定炮或毁灭菇的爆炸生效时机，计算每种僵尸收上/本/下行的全伤落点列范围；整批坐标未完全进入可伤域时显示‘不可全伤’，所有落点为 —。"
     )]
     fn puc_coord(&self, Parameters(p): Parameters<CoordParams>) -> CallToolResult {
         let wave = match opt_enum::<Wave>(p.wave.as_deref(), Wave::Normal, "wave") {
@@ -238,7 +238,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_time",
-        description = "时机计算器：给定固定炮/核落点（scene、kind、row、col），计算可全收各行僵尸的开火时机窗口。"
+        description = "时机计算器：给定固定炮/核落点（scene、kind、row、col），计算可全伤各行整批僵尸的爆炸生效时机窗口。"
     )]
     fn puc_time(&self, Parameters(p): Parameters<TimeParams>) -> CallToolResult {
         let scene = match req_enum::<SceneArg>(&p.scene, "scene") {
