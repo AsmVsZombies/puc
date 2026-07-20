@@ -352,7 +352,12 @@ fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
             if set {
                 return Err(e(*line_num, &t!("seml_dup_param"), "scene"));
             }
-            let scene: String = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+            let scene: String = line
+                .split_once(':')
+                .map(|(_, value)| value)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let upper = scene.to_uppercase();
             if is_scene(&upper) {
                 config.setting.original_scene = Some(upper.clone());
@@ -383,7 +388,12 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
     if config.setting.protect.is_some() {
         return Err(e(line_num, &t!("seml_dup_param"), "protect"));
     }
-    let value = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+    let value = line
+        .split_once(':')
+        .map(|(_, value)| value)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if value.is_empty() {
         return Err(e(line_num, &t!("seml_protect_value_empty"), line));
     }
@@ -464,7 +474,11 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
 // --- argument headers -------------------------------------------------------
 
 fn arg_value(line: &str) -> String {
-    line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string()
+    line.split_once(':')
+        .map(|(_, value)| value)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn parse_int_arg(
@@ -500,14 +514,13 @@ fn parse_bool_arg(
         return Err(e(line_num, &t!("seml_dup_param"), name));
     }
     let value = arg_value(line).to_lowercase();
-    match value.as_str() {
-        "true" => {
-            seen.insert(name);
-            Ok(Some(true))
-        }
-        "false" => Ok(None),
-        _ => Err(e(line_num, &t!("seml_value_bool", name = name), &value)),
-    }
+    let parsed = match value.as_str() {
+        "true" => Some(true),
+        "false" => None,
+        _ => return Err(e(line_num, &t!("seml_value_bool", name = name), &value)),
+    };
+    seen.insert(name);
+    Ok(parsed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -723,15 +736,17 @@ fn parse_card_time_and_shovel(
 /// Returns the cob count (1 or 2) if `up` (uppercased symbol) is a cob symbol.
 fn cob_kind(up: &str) -> Option<i32> {
     let c: Vec<char> = up.chars().collect();
-    if !c.is_empty() && matches!(c[0], 'B' | 'P' | 'D') {
-        if c.len() == 1 || (c.len() == 2 && c[1].is_ascii_digit()) {
-            return Some(1);
-        }
+    if !c.is_empty()
+        && matches!(c[0], 'B' | 'P' | 'D')
+        && (c.len() == 1 || (c.len() == 2 && c[1].is_ascii_digit()))
+    {
+        return Some(1);
     }
-    if c.len() >= 2 && matches!((c[0], c[1]), ('B', 'B') | ('P', 'P') | ('D', 'D')) {
-        if c.len() == 2 || (c.len() == 3 && c[2].is_ascii_digit()) {
-            return Some(2);
-        }
+    if c.len() >= 2
+        && matches!((c[0], c[1]), ('B', 'B') | ('P', 'P') | ('D', 'D'))
+        && (c.len() == 2 || (c.len() == 3 && c[2].is_ascii_digit()))
+    {
+        return Some(2);
     }
     None
 }
@@ -1295,5 +1310,18 @@ PP 225 25 9
             .map(|_| ())
             .unwrap_err();
         assert!(err.contains("保护位置格式"), "got: {err}");
+    }
+
+    #[test]
+    fn bool_headers_reject_duplicates_regardless_of_value() {
+        rust_i18n::set_locale("zh");
+        for text in [
+            "loop:false\nloop:true\nw 601\n",
+            "loop:true\nloop:false\nw 601\n",
+            "loop:false\nloop:false\nw 601\n",
+        ] {
+            let err = parse(text, false).map(|_| ()).unwrap_err();
+            assert!(err.contains("参数重复"), "got: {err}");
+        }
     }
 }
