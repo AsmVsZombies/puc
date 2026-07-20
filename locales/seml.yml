@@ -35,9 +35,9 @@ seml_supported_scenes:
 seml_protect_value_empty:
   en: "protect value must not be empty"
   zh: "protect 的值不可为空"
-seml_need_protect_row_col:
-  en: "please provide the row and column to protect"
-  zh: "请提供要保护的行与列"
+seml_invalid_protect_token:
+  en: "protect position must be two row/column digits, optionally followed by '"
+  zh: "保护位置格式应为两位行列数字，可选在末尾添加 '"
 seml_protect_row_range:
   en: "protect row should be an integer in 1~%{max}"
   zh: "保护行应为 1~%{max} 内的整数"
@@ -53,6 +53,15 @@ seml_cob:
 seml_protect_overlap:
   en: "protect positions overlap"
   zh: "保护位置重叠"
+seml_protect_required:
+  en: "%{kind} requires at least one protect position"
+  zh: "%{kind} 测试必须提供至少一个保护位置"
+seml_protect_duplicate_row:
+  en: "%{kind} allows at most one protect position per row; row %{row} is duplicated"
+  zh: "%{kind} 测试每路最多一个保护位置；第 %{row} 路重复"
+seml_pogo_protect_overlap:
+  en: "pogo protect positions overlap after input rows are ignored"
+  zh: "pogo 忽略输入行后，保护位置占格重叠"
 
 # generic value validators
 seml_value_positive_int:
@@ -217,8 +226,8 @@ seml_unknown_symbol:
   en: "unknown symbol"
   zh: "未知符号"
 seml_help_hint:
-  en: "%{symbol} (help: https://marketplace.visualstudio.com/items?itemName=Crescendo.seml)"
-  zh: "%{symbol} (使用帮助: https://marketplace.visualstudio.com/items?itemName=Crescendo.seml)"
+  en: "%{symbol} (help: puc docs seml; source: doc/seml.md; MCP: puc://docs/seml)"
+  zh: "%{symbol}（帮助：puc docs seml；源码：doc/seml.md；MCP：puc://docs/seml）"
 
 # ════════════════════════════════════════════════════════════════════════
 # SEML runner — I/O errors (src/seml/mod.rs)

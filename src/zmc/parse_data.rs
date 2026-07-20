@@ -43,7 +43,7 @@ struct RawZombieData {
 }
 
 fn decimal_to_rational(decimal: &str) -> Num {
-    return match decimal.find('.') {
+    match decimal.find('.') {
         Some(pos) => {
             let negative = decimal.starts_with('-');
             let int_part = decimal[negative.into()..pos].parse::<i64>().unwrap();
@@ -53,20 +53,20 @@ fn decimal_to_rational(decimal: &str) -> Num {
             Num::new(num, den)
         }
         None => decimal.parse::<Num>().unwrap(),
-    };
+    }
 }
 
 fn parse_animation(raw: &str) -> Vec<Num> {
     let nums = raw.split(',').map(decimal_to_rational).collect::<Vec<_>>();
-    return nums.windows(2).map(|x| x[1] - x[0]).collect::<Vec<_>>();
+    nums.windows(2).map(|x| x[1] - x[0]).collect::<Vec<_>>()
 }
 
 fn parse_regular(raw: &str) -> (Vec<Num>, Vec<Num>) {
     let sep = raw.find(';').unwrap();
-    return (
+    (
         parse_animation(&raw[..sep]),
         parse_animation(&raw[sep + 1..]),
-    );
+    )
 }
 
 fn convert_zombie_data(data: RawZombieData) -> ZombieData {
@@ -82,10 +82,10 @@ fn convert_zombie_data(data: RawZombieData) -> ZombieData {
         "zomboni" => MovementType::Zomboni,
         _ => unreachable!(),
     };
-    return ZombieData {
+    ZombieData {
         spawn: (data.spawn_l, data.spawn_r),
         spawn_hugewave: (data.spawn_hugewave_l, data.spawn_hugewave_r),
-        movement_type: movement_type,
+        movement_type,
         speed: (
             decimal_to_rational(&data.speed_l),
             decimal_to_rational(&data.speed_r),
@@ -106,12 +106,12 @@ fn convert_zombie_data(data: RawZombieData) -> ZombieData {
         min_cs_flag: data.min_cs_flag,
         coord_h: data.h,
         flag_offset: data.flag_offset,
-    };
+    }
 }
 
 pub fn get_zombie_db(file_content: &[u8]) -> HashMap<ZombieType, ZombieData> {
     let mut csv_reader = csv::Reader::from_reader(file_content);
-    return csv_reader
+    csv_reader
         .deserialize::<RawZombieData>()
         .map(Result::unwrap)
         .map(|x| {
@@ -120,5 +120,5 @@ pub fn get_zombie_db(file_content: &[u8]) -> HashMap<ZombieType, ZombieData> {
                 convert_zombie_data(x),
             )
         })
-        .collect();
+        .collect()
 }

@@ -17,6 +17,34 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn run_error(args: &[&str]) -> (String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_puc"))
+        .args(args)
+        .output()
+        .expect("run puc");
+    assert!(!out.status.success(), "puc {args:?} unexpectedly succeeded");
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn output_row<'a>(output: &'a str, key: &str) -> &'a str {
+    output
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(key))
+        .unwrap_or_else(|| panic!("missing row {key} in:\n{output}"))
+}
+
+#[test]
+fn docs_are_embedded_from_the_markdown_sources() {
+    assert_eq!(run(&["docs", "seml"]), include_str!("../doc/seml.md"));
+    assert_eq!(
+        run(&["docs", "intercept"]),
+        include_str!("../doc/intercept.md")
+    );
+}
+
 #[test]
 fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
@@ -28,6 +56,48 @@ fn ipp_matches_sheet() {
     // 前院收二 7.425~8.5125, 收三 7.5125~8.375
     assert!(o.contains("7.425~8.5125"), "{o}");
     assert!(o.contains("7.5125~8.375"), "{o}");
+
+    let found = run(&["ipp", "400", "--wave-len", "601", "--find", "back2"]);
+    assert!(found.contains("start=400 result=433"), "{found}");
+}
+
+#[test]
+fn ipp_find_requires_damageable_targets_and_bounded_range() {
+    let found = run(&["ipp", "0", "--wave-len", "0", "--find", "back2"]);
+    assert!(found.contains("start=0 result=104"), "{found}");
+
+    let (stdout, stderr) = run_error(&["ipp", "2147483647", "--wave-len", "0", "--find", "back2"]);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("搜索区间超出支持的时机范围"), "{stderr}");
+}
+
+#[test]
+fn separate_respects_damage_domain() {
+    let o = run(&[
+        "separate",
+        "--scene",
+        "pe",
+        "--zombies",
+        "football,dancing,snorkel",
+    ]);
+    assert!(
+        output_row(&o, "football").contains("347      303      304"),
+        "{o}"
+    );
+    // Targets must be damageable; an as-yet invulnerable garg needs no avoidance.
+    assert!(
+        output_row(&o, "dancing").contains("85       85       85"),
+        "{o}"
+    );
+    assert!(
+        output_row(&o, "snorkel").contains("94       94       94"),
+        "{o}"
+    );
+
+    let (stdout, stderr) = run_error(&["separate", "--zombies", "pole"]);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("未选中支持的僵尸"), "{stderr}");
+    assert!(stderr.contains("football,dancing,snorkel"), "{stderr}");
 }
 
 #[test]
@@ -114,6 +184,109 @@ fn coord_back_doom_matches() {
 }
 
 #[test]
+fn coord_damage_range_boundaries() {
+    for (key, boundary) in [
+        ("pole", 764),
+        ("zomboni", 800),
+        ("catapult", 800),
+        ("gargantuar", 817),
+    ] {
+        let at_boundary = boundary.to_string();
+        let o = run(&["coord", "0", "--x", &at_boundary, "--zombies", key]);
+        let row = output_row(&o, key);
+        assert!(row.contains('√'), "{row}");
+        assert!(!row.contains("不可全伤"), "{row}");
+        assert_eq!(row.matches('—').count(), 0, "{row}");
+
+        let outside = (boundary + 1).to_string();
+        let o = run(&["coord", "0", "--x", &outside, "--zombies", key]);
+        let row = output_row(&o, key);
+        assert!(row.contains("不可全伤"), "{row}");
+        assert_eq!(row.matches('—').count(), 3, "{row}");
+    }
+}
+
+#[test]
+fn coord_partial_damage_range_is_not_full() {
+    let o = run(&["coord", "0", "--x", "817,818", "--zombies", "gargantuar"]);
+    let row = output_row(&o, "gargantuar");
+    assert!(row.contains("不可全伤"), "{row}");
+    assert_eq!(row.matches('—').count(), 3, "{row}");
+}
+
+#[test]
+fn coord_not_full_applies_to_doom_and_english() {
+    let o = run(&[
+        "coord",
+        "0",
+        "--kind",
+        "doom",
+        "--x",
+        "818",
+        "--zombies",
+        "gargantuar",
+    ]);
+    let row = output_row(&o, "gargantuar");
+    assert!(row.contains("不可全伤"), "{row}");
+    assert_eq!(row.matches('—').count(), 7, "{row}");
+
+    let o = run(&[
+        "--lang",
+        "en",
+        "coord",
+        "0",
+        "--x",
+        "818",
+        "--zombies",
+        "gargantuar",
+    ]);
+    assert!(output_row(&o, "gargantuar").contains("not full"), "{o}");
+}
+
+#[test]
+fn normal_and_flag_full_damage_times_match_for_zero_offset_types() {
+    let zombies = "pole,zomboni,catapult,gargantuar";
+    let normal = run(&[
+        "time",
+        "pe",
+        "cob",
+        "2",
+        "9",
+        "--wave",
+        "normal",
+        "--zombies",
+        zombies,
+    ]);
+    let flag = run(&[
+        "time",
+        "pe",
+        "cob",
+        "2",
+        "9",
+        "--wave",
+        "flag",
+        "--zombies",
+        zombies,
+    ]);
+
+    for (key, expected_start) in [
+        ("pole", "359~"),
+        ("zomboni", "33~"),
+        ("catapult", "144~"),
+        ("gargantuar", "225~"),
+    ] {
+        for row in [output_row(&normal, key), output_row(&flag, key)] {
+            let ranges: Vec<&str> = row.split_whitespace().skip(1).collect();
+            assert_eq!(ranges.len(), 3, "{row}");
+            assert!(
+                ranges.iter().all(|range| range.starts_with(expected_start)),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
 fn time_back_matches_sheet() {
     let o = run(&[
         "time",
@@ -148,11 +321,7 @@ fn seml_reuse_noloop() {
     let o = run(&["seml", "reuse", "tests/fixtures/reuse_noloop.seml"]);
     assert!(o.contains("seml reuse ncobs=4 loop=false"), "{o}");
     // Both cobs of w1's PP reuse at w4's PP, right at the recharge boundary.
-    assert_eq!(
-        o.matches("w1 1525 -> w4 341: 3475cs").count(),
-        2,
-        "{o}"
-    );
+    assert_eq!(o.matches("w1 1525 -> w4 341: 3475cs").count(), 2, "{o}");
     // Remaining recharge per cannon at sim end (sorted ascending, unclamped).
     assert!(o.contains("next: 1525 1525 3215 3215"), "{o}");
 }
@@ -161,7 +330,12 @@ fn seml_reuse_noloop() {
 fn seml_reuse_compact_all_ok() {
     // No reuse falls short of recharge -> compact drops the per-shot lines but keeps
     // the header, "all ok", and the `next:` detail.
-    let o = run(&["seml", "--compact", "reuse", "tests/fixtures/reuse_noloop.seml"]);
+    let o = run(&[
+        "seml",
+        "--compact",
+        "reuse",
+        "tests/fixtures/reuse_noloop.seml",
+    ]);
     assert!(o.contains("seml reuse ncobs=4 loop=false"), "{o}");
     assert!(o.contains("all ok"), "{o}");
     assert!(!o.contains("->"), "{o}");

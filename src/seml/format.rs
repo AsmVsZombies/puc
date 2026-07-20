@@ -376,7 +376,11 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
             let hp = i(li, "hpLoss") as f64 / repeat;
             outln!(
                 "    {:<8} {:<10.1} {:<10.1} {:<10.1} {:<12.1}",
-                tick, upper, same, lower, hp,
+                tick,
+                upper,
+                same,
+                lower,
+                hp,
             );
         }
     }
@@ -398,7 +402,11 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
         let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
         outln!(
             "  {}",
-            t!("seml_refresh_group", n = ci + 1, rate = fmt_pct(mean, se, p.show_std))
+            t!(
+                "seml_refresh_group",
+                n = ci + 1,
+                rate = fmt_pct(mean, se, p.show_std)
+            )
         );
         if compact {
             continue;
@@ -468,7 +476,10 @@ pub fn pogo(v: &Value, _p: &Params, compact: bool) {
             .collect();
         outln!(
             "  {:<8} {:<14} {:<14} {:<14}",
-            tick, cells[0], cells[1], cells[2]
+            tick,
+            cells[0],
+            cells[1],
+            cells[2]
         );
     }
 }
@@ -479,7 +490,11 @@ pub fn survive(v: &Value, p: &Params, _compact: bool) {
     let columns = arr(v, "columns");
     let stats = arr(v, "stats");
 
-    outln!("seml survive repeat={} hitThres={}", i(v, "repeat"), i(v, "hitThres"));
+    outln!(
+        "seml survive repeat={} hitThres={}",
+        i(v, "repeat"),
+        i(v, "hitThres")
+    );
     outln!(
         "  {:<6} {:<8} {:<14} {:<10} {:<10} {:<10}",
         "wave",

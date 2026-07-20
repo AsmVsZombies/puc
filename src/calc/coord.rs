@@ -1,6 +1,6 @@
 //! `puc coord` — 落点计算器 (landing-point calculator).
 //!
-//! Given a wave + firing time, for each zombie variant look up its x-range `[fast, slow]`
+//! Given a wave + explosion-effect time, for each zombie variant look up its x-range `[fast, slow]`
 //! at that time and report the cob/doom landing-column window (per hit-row-relation
 //! above/same/below in the chosen scene) that fully damages it, plus a 全伤 flag.
 
@@ -16,7 +16,11 @@ struct SceneGeom {
     spacing: f64,
 }
 
-fn scene_geom(scene: SceneArg, kind: ExplodeKind, roof_tail: Option<i32>) -> Result<SceneGeom, String> {
+fn scene_geom(
+    scene: SceneArg,
+    kind: ExplodeKind,
+    roof_tail: Option<i32>,
+) -> Result<SceneGeom, String> {
     Ok(match scene {
         // Ground scenes: doom and cob share the same explosion height, so explode_center
         // is identical for both kinds (= same_y + 70).
@@ -179,26 +183,26 @@ pub fn run(
 
         let (lo, hi) = (v.dmg_range.0 as f64, v.dmg_range.1 as f64);
         let full = lo <= min_x && max_x <= hi;
-        let min_coord = median(lo, hi, min_x); // B36: right-bound coordinate
-        let max_coord = median(lo, hi, max_x); // B37: left-bound coordinate
 
         // landing-column range for each row-relation.
         let mut cols: Vec<Option<(f64, f64)>> = vec![None; rel_offs.len()];
-        for (&rel_off, cell) in rel_offs.iter().zip(cols.iter_mut()) {
-            let zombie_y = geom.same_y + rel_off as f64 * geom.spacing + zombie_y_shift(v.key);
-            let equiv_y = zombie_y - v.h as f64 + pogo_dy(v.key, rel_off);
-            let def_top = equiv_y + v.def_y.0 as f64;
-            let def_bot = equiv_y + v.def_y.1 as f64;
-            let ydist = (def_top - geom.explode_center)
-                .max(geom.explode_center - def_bot)
-                .max(0.0);
-            if ydist > radius {
-                continue; // no horizontal reach -> can't hit this row
+        if full {
+            for (&rel_off, cell) in rel_offs.iter().zip(cols.iter_mut()) {
+                let zombie_y = geom.same_y + rel_off as f64 * geom.spacing + zombie_y_shift(v.key);
+                let equiv_y = zombie_y - v.h as f64 + pogo_dy(v.key, rel_off);
+                let def_top = equiv_y + v.def_y.0 as f64;
+                let def_bot = equiv_y + v.def_y.1 as f64;
+                let ydist = (def_top - geom.explode_center)
+                    .max(geom.explode_center - def_bot)
+                    .max(0.0);
+                if ydist > radius {
+                    continue; // no horizontal reach -> can't hit this row
+                }
+                let reach = (radius * radius - ydist * ydist).sqrt().trunc();
+                let left = clamp01_10((max_x + v.def_x.0 as f64 - reach + offset) / 80.0);
+                let right = clamp01_10((min_x + v.def_x.1 as f64 + reach + offset) / 80.0);
+                *cell = Some((left, right));
             }
-            let reach = (radius * radius - ydist * ydist).sqrt().trunc();
-            let left = clamp01_10((max_coord + v.def_x.0 as f64 - reach + offset) / 80.0);
-            let right = clamp01_10((min_coord + v.def_x.1 as f64 + reach + offset) / 80.0);
-            *cell = Some((left, right));
         }
 
         let fmt_rel = |c: Option<(f64, f64)>| match c {
@@ -209,7 +213,11 @@ pub fn run(
             "  {:<16} {:<13} {:<4}",
             v.key,
             format!("{}~{}", fmt_col(min_x), fmt_col(max_x)),
-            if full { "√" } else { "" },
+            if full {
+                "√".to_string()
+            } else {
+                t!("coord_not_full").to_string()
+            },
         );
         for (i, c) in cols.iter().enumerate() {
             let s = fmt_rel(*c);
