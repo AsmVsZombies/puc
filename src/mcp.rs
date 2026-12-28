@@ -166,6 +166,9 @@ struct SemlParams {
     /// "<stem> (timestamp).csv" 名。省略则跳过 CSV（默认）。
     #[serde(default)]
     csv: Option<String>,
+    /// 模拟器工作线程数（正整数）。省略则为逻辑核心数的一半；仅在用户明确要求占满 CPU 时设置。
+    #[serde(default)]
+    threads: Option<u32>,
 }
 
 // --- tools ------------------------------------------------------------------
@@ -298,6 +301,10 @@ impl PucServer {
         let compact = p.compact;
         let strict = p.strict;
         let csv = p.csv.clone();
+        let threads = p.threads;
+        if threads == Some(0) {
+            return bad_args("`threads` 必须为正整数".to_string());
+        }
         if p.content.is_some() && p.file.is_some() {
             return bad_args("`content`（内联 SEML）与 `file`（路径）不能同时提供".to_string());
         }
@@ -309,12 +316,12 @@ impl PucServer {
                     path: std::path::Path::new(c),
                     default_stem: kind.as_str(),
                 });
-                seml::run_text(kind, &text, compact, strict, target)
+                seml::run_text(kind, &text, compact, strict, target, threads)
             }))
         } else if let Some(path) = p.file.clone() {
             finish(crate::capture(move || {
                 let csv_path = csv.as_deref().map(std::path::Path::new);
-                seml::run(kind, std::path::Path::new(&path), compact, strict, csv_path)
+                seml::run(kind, std::path::Path::new(&path), compact, strict, csv_path, threads)
             }))
         } else {
             bad_args("请提供 `content`（内联 SEML）或 `file`（路径）".to_string())

@@ -105,6 +105,9 @@ enum Command {
         /// "<stem> (timestamp).csv" 名）。默认关闭。
         #[arg(long, value_name = "TARGET")]
         csv: Option<PathBuf>,
+        /// 模拟器工作线程数。默认为逻辑核心数的一半；仅在需要占满 CPU 时显式设置
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        threads: Option<u32>,
     },
     /// 热过渡：计算炸虚落点和同收冰车/矿工的落点范围
     Ipp {
@@ -177,7 +180,8 @@ fn run_calc(command: Command) -> Result<(), String> {
             compact,
             strict,
             csv,
-        } => seml::run(r#type, &file, compact, strict, csv.as_deref()),
+            threads,
+        } => seml::run(r#type, &file, compact, strict, csv.as_deref(), threads),
     }
 }
 

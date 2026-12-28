@@ -67,6 +67,7 @@ pub fn run(
     compact: bool,
     strict: bool,
     csv: Option<&Path>,
+    threads: Option<u32>,
 ) -> Result<(), String> {
     let text = std::fs::read_to_string(file)
         .map_err(|err| t!("seml_read_file_failed", file = file.display(), err = err).to_string())?;
@@ -79,7 +80,7 @@ pub fn run(
         path,
         default_stem: &stem,
     });
-    run_text(kind, &text, compact, strict, target)
+    run_text(kind, &text, compact, strict, target, threads)
 }
 
 /// Same as [`run`] but takes the SEML source directly (no file I/O). Used by the
@@ -90,6 +91,7 @@ pub fn run_text(
     compact: bool,
     strict: bool,
     csv: Option<CsvTarget>,
+    threads: Option<u32>,
 ) -> Result<(), String> {
     // The reuse scheduler is a pure timing calculation; it shares the SEML parser
     // but not the emulator pipeline below, so dispatch it before any sim setup.
@@ -110,7 +112,7 @@ pub fn run_text(
         .original_scene
         .as_deref()
         .unwrap_or("PE");
-    let params_json = build_params(kind, &parsed.params, original_scene).to_string();
+    let params_json = build_params(kind, &parsed.params, original_scene, threads).to_string();
 
     let result = pvz_emulator_sys::run(kind.as_str(), &scenario, &params_json)?;
     let value: Value = serde_json::from_str(&result)
@@ -168,11 +170,15 @@ fn disable_cob_delay(p: &Params) -> bool {
 }
 
 /// Build the per-calculator params JSON, including only the keys it reads.
-/// Omitting `repeat` when absent lets the shim apply its per-calculator default.
-fn build_params(kind: SemlType, p: &Params, original_scene: &str) -> Value {
+/// Omitting `repeat` / `threadNum` when absent lets the shim apply its defaults
+/// (per-calculator repeat; half the logical cores).
+fn build_params(kind: SemlType, p: &Params, original_scene: &str, threads: Option<u32>) -> Value {
     let mut obj = serde_json::Map::new();
     if let Some(r) = p.repeat {
         obj.insert("repeat".into(), json!(r));
+    }
+    if let Some(n) = threads {
+        obj.insert("threadNum".into(), json!(n));
     }
     match kind {
         SemlType::Pos => {

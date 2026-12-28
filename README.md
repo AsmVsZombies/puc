@@ -77,7 +77,7 @@ puc ipp <热过渡时机> [--wave-len 加速波波长] [--ice 冰时机]
 解析 SEML 场景文件，调用内置 PvZ 模拟器，输出模拟测试结果。
 
 ```sh
-puc seml [--compact] [--strict] [--csv <目标>] <类型> <文件>
+puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] <类型> <文件>
 ```
 
 | 类型 | 说明 |
@@ -89,7 +89,7 @@ puc seml [--compact] [--strict] [--csv <目标>] <类型> <文件>
 | `pogo` | 跳跳全收范围 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 
-`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV。
+`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
 
 完整语法：`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
 

@@ -5,11 +5,11 @@ SEML（Survival Endless Markup Language）是为 PvZ 生存无尽定制的标记
 `puc` 支持：
 
 ```sh
-puc seml [--compact] [--strict] [--csv <目标>] <pos|smash|explode|refresh|pogo|survive|reuse> <文件>
+puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] <pos|smash|explode|refresh|pogo|survive|reuse> <文件>
 ```
 
 也可通过 MCP 工具 `puc_seml` 传入 `content`（内联 SEML）或 `file`（路径），两者不可同时给出；
-`compact`、`strict`、`csv` 参数与命令行同义。
+`compact`、`strict`、`csv`、`threads` 参数与命令行同义。
 
 `reuse` 是用炮复用计算（纯时间计算，不跑模拟器），见文末「用炮复用」一节；MCP 经 `puc_seml`
 传 `type:"reuse"` 调用（`compact` 有效、`csv` 无效）。
@@ -21,6 +21,9 @@ puc seml [--compact] [--strict] [--csv <目标>] <pos|smash|explode|refresh|pogo
 
 `--compact` 只影响显示：`smash` / `refresh` / `pos` 省略明细，`explode` / `pogo` 只显示
 50cs 倍数和首尾端点。
+
+`--threads <N>` 设置模拟器工作线程数（正整数），对 `reuse` 无效。**默认使用逻辑核心数的一半**，
+以免占满 CPU；除非用户明确要求，否则不要设置为全部核心。
 
 `--strict` 控制对未知行的处理：默认（宽松）会**跳过**形如 `字段: 值`（首个 token 含 `:`）的未知头部行，
 以便在多类型测试中复用同一 seml 文件（忽略当前测试用不到的参数），也容忍拼错或新增的参数；
