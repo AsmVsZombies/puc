@@ -180,11 +180,7 @@ std::string puc_dispatch_survive(const char* scenario_json, const char* params_j
     bool disable_cob_delay = puc_params::opt_bool(params, "disableCobDelay", true);
     bool huge = puc_params::opt_bool(params, "huge", false);
     int hit_thres = puc_params::opt_int(params, "hitThres", 1800);
-    unsigned thread_num = puc_params::opt_uint(params, "threadNum", 0);
-
-    unsigned n = thread_num ? thread_num : std::thread::hardware_concurrency();
-    if (n == 0)
-        n = 1;
+    unsigned n = puc_params::thread_num(params);
 
     std::mutex mtx;
     StatsMap merged;

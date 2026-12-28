@@ -6,6 +6,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "rapidjson/document.h"
@@ -53,6 +54,16 @@ inline unsigned opt_uint(const rapidjson::Value& v, const char* key, unsigned fa
     if (n < 0)
         throw std::runtime_error(std::string("param '") + key + "' must be non-negative");
     return static_cast<unsigned>(n);
+}
+
+// Worker thread count: "threadNum" if positive, else half the logical cores
+// (min 1) so a run leaves the machine responsive.
+inline unsigned thread_num(const rapidjson::Value& v)
+{
+    unsigned n = opt_uint(v, "threadNum", 0);
+    if (n == 0)
+        n = std::thread::hardware_concurrency() / 2;
+    return n ? n : 1;
 }
 
 // Optional array-of-int param. Missing/null => empty vector.

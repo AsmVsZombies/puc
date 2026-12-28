@@ -13,7 +13,7 @@ std::string puc_dispatch_pogo(const char* scenario_json, const char* params_json
 
     pogo::RunParams p;
     p.repeat = puc_params::opt_int(params, "repeat", p.repeat);
-    p.thread_num = puc_params::opt_uint(params, "threadNum", p.thread_num);
+    p.thread_num = puc_params::thread_num(params);
 
     return pogo::result_to_json(config, p, pogo::simulate(config, p));
 }

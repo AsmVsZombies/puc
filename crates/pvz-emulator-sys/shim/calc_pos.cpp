@@ -22,7 +22,7 @@ std::string puc_dispatch_pos(const char* scenario_json, const char* params_json)
     p.target_x = puc_params::opt_int(params, "targetX", p.target_x);
     p.disable_cob_delay = puc_params::opt_bool(params, "disableCobDelay", p.disable_cob_delay);
     p.huge = puc_params::opt_bool(params, "huge", p.huge);
-    p.thread_num = puc_params::opt_uint(params, "threadNum", p.thread_num);
+    p.thread_num = puc_params::thread_num(params);
 
     return pos::result_to_json(config, p, pos::simulate(config, p));
 }

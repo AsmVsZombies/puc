@@ -33,7 +33,7 @@ std::string puc_dispatch_refresh(const char* scenario_json, const char* params_j
     p.natural = puc_params::opt_bool(params, "natural", p.natural);
     p.disable_cob_delay = puc_params::opt_bool(params, "disableCobDelay", p.disable_cob_delay);
     p.repeat = puc_params::opt_int(params, "repeat", p.repeat);
-    p.thread_num = puc_params::opt_uint(params, "threadNum", p.thread_num);
+    p.thread_num = puc_params::thread_num(params);
 
     return refresh::result_to_json(config, p, refresh::simulate(config, p));
 }
