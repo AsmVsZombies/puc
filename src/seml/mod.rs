@@ -1,8 +1,9 @@
-//! `puc seml <type> <file>` — parse a SEML scenario, run it through the PvZ
+//! `puc seml [type] <file>` — parse a SEML scenario, run it through the PvZ
 //! emulator (`pvz-emulator-sys`), and print a clean aligned-text table.
 //!
 //! The SEML parser is a port of the `../seml` VSCode extension; markdown block
-//! extraction is intentionally out of scope (the `<type>` comes from the CLI).
+//! extraction is intentionally out of scope (the type comes from the CLI or the
+//! file's `#! <type>` directive).
 
 pub mod csv;
 pub mod format;
@@ -16,7 +17,6 @@ pub mod zombie;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
-use clap::ValueEnum;
 use serde_json::{json, Value};
 
 use types::Params;
@@ -24,12 +24,13 @@ use types::Params;
 /// Where to write a CSV export. `path` is the user-supplied target: if it is an
 /// existing directory the file is named `<default_stem> (<timestamp>) .csv`
 /// inside it (the `open_csv` convention), otherwise it is written verbatim.
+/// A `None` stem falls back to the test type name.
 pub struct CsvTarget<'a> {
     pub path: &'a Path,
-    pub default_stem: &'a str,
+    pub default_stem: Option<&'a str>,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SemlType {
     /// 坐标分布（僵尸 x 坐标 / 到达时刻分布）
     Pos,
@@ -59,10 +60,58 @@ impl SemlType {
             SemlType::Reuse => "reuse",
         }
     }
+
+    /// Names accepted for a test type, both on the command line and in `#!`.
+    pub const ALIASES: &'static [&'static str] = &[
+        "smash", "explode", "refresh", "pogo", "pos", "survive", "reuse", "砸率", "炮伤", "刷新",
+        "跳跳", "坐标", "存活", "复用",
+    ];
+
+    /// Resolves a test type name or alias (case-insensitive).
+    pub fn from_alias(name: &str) -> Option<SemlType> {
+        Some(match name.to_lowercase().as_str() {
+            "smash" | "砸率" => SemlType::Smash,
+            "explode" | "炮伤" => SemlType::Explode,
+            "refresh" | "刷新" => SemlType::Refresh,
+            "pogo" | "跳跳" => SemlType::Pogo,
+            "pos" | "坐标" => SemlType::Pos,
+            "survive" | "存活" => SemlType::Survive,
+            "reuse" | "复用" => SemlType::Reuse,
+            _ => return None,
+        })
+    }
+}
+
+/// Parses a user-supplied test type argument (CLI `TYPE` / MCP `type`).
+pub fn parse_type_arg(name: &str) -> Result<SemlType, String> {
+    SemlType::from_alias(name).ok_or_else(|| {
+        t!(
+            "seml_unknown_type_arg",
+            value = name,
+            types = SemlType::ALIASES.join(", ")
+        )
+        .to_string()
+    })
+}
+
+/// Combines the explicit type (if any) with the text's `#!` directive (if any).
+fn resolve_type(arg: Option<SemlType>, text: &str) -> Result<SemlType, String> {
+    let directive = parser::parse_directive(text)?;
+    match (arg, directive) {
+        (Some(a), Some(d)) if a != d => Err(t!(
+            "seml_type_conflict",
+            arg = a.as_str(),
+            directive = d.as_str()
+        )
+        .to_string()),
+        (Some(a), _) => Ok(a),
+        (None, Some(d)) => Ok(d),
+        (None, None) => Err(t!("seml_type_missing").to_string()),
+    }
 }
 
 pub fn run(
-    kind: SemlType,
+    kind: Option<SemlType>,
     file: &Path,
     compact: bool,
     strict: bool,
@@ -72,27 +121,28 @@ pub fn run(
     let text = std::fs::read_to_string(file)
         .map_err(|err| t!("seml_read_file_failed", file = file.display(), err = err).to_string())?;
     // A directory CSV target names the file after the input scenario's stem.
-    let stem = file
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| kind.as_str().to_string());
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned());
     let target = csv.map(|path| CsvTarget {
         path,
-        default_stem: &stem,
+        default_stem: stem.as_deref(),
     });
     run_text(kind, &text, compact, strict, target, threads)
 }
 
 /// Same as [`run`] but takes the SEML source directly (no file I/O). Used by the
-/// MCP server so a tool call can pass inline content instead of a path.
+/// MCP server so a tool call can pass inline content instead of a path. A `None`
+/// `kind` takes the type from the text's `#! <type>` directive.
 pub fn run_text(
-    kind: SemlType,
+    kind: Option<SemlType>,
     text: &str,
     compact: bool,
     strict: bool,
     csv: Option<CsvTarget>,
     threads: Option<u32>,
 ) -> Result<(), String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let kind = resolve_type(kind, text)?;
+
     // The reuse scheduler is a pure timing calculation; it shares the SEML parser
     // but not the emulator pipeline below, so dispatch it before any sim setup.
     if let SemlType::Reuse = kind {
@@ -138,7 +188,7 @@ pub fn run_text(
             SemlType::Survive => csv::survive(&value, &parsed.params),
             SemlType::Reuse => unreachable!("reuse handled before emulator dispatch"),
         };
-        let out_path = write_csv(&target, &body)?;
+        let out_path = write_csv(&target, kind, &body)?;
         outln!("CSV written to {}", out_path.display());
     }
 
@@ -147,12 +197,11 @@ pub fn run_text(
 
 /// Resolves the CSV output path and writes the body with a UTF-8 BOM, matching
 /// the `open_csv` convention (`"<stem> (<YYYY.MM.DD_HH.MM.SS>) .csv"`).
-fn write_csv(target: &CsvTarget, body: &str) -> Result<PathBuf, String> {
+fn write_csv(target: &CsvTarget, kind: SemlType, body: &str) -> Result<PathBuf, String> {
     let path = if target.path.is_dir() {
         let ts = Local::now().format("%Y.%m.%d_%H.%M.%S");
-        target
-            .path
-            .join(format!("{} ({}) .csv", target.default_stem, ts))
+        let stem = target.default_stem.unwrap_or(kind.as_str());
+        target.path.join(format!("{} ({}) .csv", stem, ts))
     } else {
         target.path.to_path_buf()
     };
@@ -188,6 +237,9 @@ fn build_params(kind: SemlType, p: &Params, original_scene: &str, threads: Optio
             );
             if let Some(x) = p.target_x {
                 obj.insert("targetX".into(), json!(x));
+            }
+            if let Some(rows) = &p.rows {
+                obj.insert("rows".into(), json!(rows));
             }
             obj.insert("huge".into(), json!(p.huge.unwrap_or(false)));
             obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));

@@ -3,7 +3,7 @@
 use clap::{Parser as ClapParser, Subcommand};
 use puc::calc::{self, ExplodeKind, SceneArg, Wave};
 use puc::parser;
-use puc::seml::{self, SemlType};
+use puc::seml;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -89,11 +89,13 @@ enum Command {
         walk: Vec<i32>,
     },
     /// seml: 解析 seml 文件并运行对应模拟器, 输出整洁表格 (reuse 为用炮复用计算)
+    #[command(allow_missing_positional = true)]
     Seml {
-        /// 测试类型 (pos/smash/explode/refresh/pogo/survive/reuse)
-        #[arg(value_enum)]
-        r#type: SemlType,
+        /// 测试类型：pos/smash/explode/refresh/pogo/survive/reuse（或 坐标/砸率/炮伤/刷新/跳跳/存活/复用，不区分大小写）；省略时取文件首行的 `#! <类型>` 预设，两者同时给出时必须一致
+        #[arg(value_name = "TYPE")]
+        r#type: Option<String>,
         /// seml 文件路径
+        #[arg(value_name = "FILE")]
         file: PathBuf,
         /// 精简输出：省略冗长明细；长时刻表每 50cs 显示一行并含端点
         #[arg(long)]
@@ -181,7 +183,10 @@ fn run_calc(command: Command) -> Result<(), String> {
             strict,
             csv,
             threads,
-        } => seml::run(r#type, &file, compact, strict, csv.as_deref(), threads),
+        } => {
+            let kind = r#type.as_deref().map(seml::parse_type_arg).transpose()?;
+            seml::run(kind, &file, compact, strict, csv.as_deref(), threads)
+        }
     }
 }
 

@@ -149,6 +149,7 @@ pub struct Params {
     pub repeat: Option<i32>,
     pub zombies: Option<Vec<i32>>, // types:
     pub target_x: Option<i32>,     // targetPos:
+    pub rows: Option<Vec<i32>>,    // rows: (pos; 1-based, written order)
     pub require: Option<Vec<i32>>, // require:
     pub ban: Option<Vec<i32>>,     // ban:
     pub huge: Option<bool>,        // huge:

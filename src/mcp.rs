@@ -21,7 +21,7 @@ use rmcp::{tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler
 use serde::Deserialize;
 
 use crate::calc::{self, ExplodeKind, SceneArg, Wave};
-use crate::seml::{self, SemlType};
+use crate::seml;
 
 /// Server-level orientation shown to MCP clients on connect.
 const INSTRUCTIONS: &str = "植物大战僵尸终极计算器 —— 玉米炮/核武落点与时机计算器、极限巨人坐标、\
@@ -148,8 +148,11 @@ struct IppParams {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct SemlParams {
-    /// 测试类型："pos"、"smash"、"explode"、"refresh"、"pogo"、"survive" 或 "reuse"。
-    r#type: String,
+    /// 测试类型："pos"、"smash"、"explode"、"refresh"、"pogo"、"survive" 或 "reuse"
+    /// （或中文别名 坐标/砸率/炮伤/刷新/跳跳/存活/复用）。省略时取 SEML 首行的 `#! <类型>`
+    /// 预设；两者同时给出时必须一致。
+    #[serde(default)]
+    r#type: Option<String>,
     /// SEML 文件路径。提供此项或 `content`（不可同时给出）。
     #[serde(default)]
     file: Option<String>,
@@ -291,10 +294,10 @@ impl PucServer {
 
     #[tool(
         name = "puc_seml",
-        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或目录则使用 `<stem> (timestamp).csv` 名）。"
+        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。`type` 可省略，改由 SEML 首行 `#! <类型>` 指定。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或目录则使用 `<stem> (timestamp).csv` 名）。"
     )]
     fn puc_seml(&self, Parameters(p): Parameters<SemlParams>) -> CallToolResult {
-        let kind = match req_enum::<SemlType>(&p.r#type, "type") {
+        let kind = match p.r#type.as_deref().map(seml::parse_type_arg).transpose() {
             Ok(v) => v,
             Err(e) => return bad_args(e),
         };
@@ -314,7 +317,7 @@ impl PucServer {
             finish(crate::capture(move || {
                 let target = csv.as_deref().map(|c| seml::CsvTarget {
                     path: std::path::Path::new(c),
-                    default_stem: kind.as_str(),
+                    default_stem: None,
                 });
                 seml::run_text(kind, &text, compact, strict, target, threads)
             }))

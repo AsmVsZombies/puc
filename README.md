@@ -77,8 +77,10 @@ puc ipp <热过渡时机> [--wave-len 加速波波长] [--ice 冰时机]
 解析 SEML 场景文件，调用内置 PvZ 模拟器，输出模拟测试结果。
 
 ```sh
-puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] <类型> <文件>
+puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文件>
 ```
+
+省略类型时取文件首行的 `#! <类型>` 预设（如 `#! pos`）。
 
 | 类型 | 说明 |
 | --- | --- |

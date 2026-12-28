@@ -23,6 +23,17 @@ seml_dup_param:
   en: "duplicate parameter"
   zh: "参数重复"
 
+# rows: header (pos)
+seml_rows_digits:
+  en: "the value of rows should be digits, one per row"
+  zh: "rows 的值应为数字, 每一位代表一行"
+seml_row_range:
+  en: "row should be an integer in 1~%{max}"
+  zh: "行应为 1~%{max} 内的整数"
+seml_dup_row:
+  en: "duplicate row"
+  zh: "行重复"
+
 # scene
 seml_unknown_scene:
   en: "unknown scene"
@@ -159,6 +170,9 @@ seml_dup_card_row:
 seml_card_col_range:
   en: "card column should be an integer in 1~9"
   zh: "用卡列应为 1~9 内的整数"
+seml_repeated_row_need_shovel:
+  en: "a shovel time is required when a card row is repeated"
+  zh: "重复用卡行时需提供铲除时机"
 
 # choose/waves sub-params
 seml_param_format:
@@ -170,9 +184,9 @@ seml_param_empty:
 seml_value_empty:
   en: "value must not be empty"
   zh: "值不可为空"
-seml_choose_range:
-  en: "the value of choose should be an integer in 1~%{max}"
-  zh: "choose 的值应为 1~%{max} 内的整数"
+seml_choose_exceeds_rows:
+  en: "a shovel time is required when choose exceeds the card row count (%{n})"
+  zh: "choose 的值超过用卡行数 (%{n}) 时需提供铲除时机"
 seml_dup_waves:
   en: "duplicate waves"
   zh: "waves 重复"
@@ -212,6 +226,20 @@ seml_set_wave_first:
   en: "please set the wave first"
   zh: "请先设定波次"
 
+# #! test type directive
+seml_directive_not_first:
+  en: "the test type directive must be on the first line"
+  zh: "测试项目预设必须位于第一行"
+seml_directive_empty:
+  en: "missing test type"
+  zh: "缺少测试项目"
+seml_unknown_type:
+  en: "unknown test type"
+  zh: "未知测试项目"
+seml_supported_types:
+  en: "%{value} (supported test types: %{types})"
+  zh: "%{value} (支持的测试项目: %{types})"
+
 # unknown symbol / help hint
 seml_unknown_symbol:
   en: "unknown symbol"
@@ -235,6 +263,15 @@ seml_parse_result_failed:
 seml_write_csv_failed:
   en: "cannot write CSV file %{file}: %{err}"
   zh: "无法写入 CSV 文件 %{file}: %{err}"
+seml_unknown_type_arg:
+  en: "unknown test type: %{value} (supported test types: %{types})"
+  zh: "未知测试项目: %{value} (支持的测试项目: %{types})"
+seml_type_missing:
+  en: "no test type given: pass TYPE, or put `#! <type>` on the first line of the SEML"
+  zh: "未指定测试项目: 请传入 TYPE, 或在 SEML 第一行添加 `#! <类型>`"
+seml_type_conflict:
+  en: "test type %{arg} does not match the file's directive (#! %{directive})"
+  zh: "测试项目 %{arg} 与文件中的预设 (#! %{directive}) 不一致"
 
 # ════════════════════════════════════════════════════════════════════════
 # SEML reuse scheduler (src/seml/reuse.rs)

@@ -78,12 +78,21 @@ pub fn pos(v: &Value, p: &Params, compact: bool) {
     let columns = arr(v, "columns");
     let stats = arr(v, "stats");
 
+    let rows = p
+        .rows
+        .as_ref()
+        .map(|rows| {
+            let digits: String = rows.iter().map(|r| r.to_string()).collect();
+            format!(" rows={}", digits)
+        })
+        .unwrap_or_default();
     outln!(
-        "seml pos mode={} repeat={}",
+        "seml pos mode={} repeat={}{}",
         if time_mode { "time" } else { "pos" },
         p.repeat
             .map(|r| r.to_string())
             .unwrap_or_else(|| "default".into()),
+        rows,
     );
     if time_mode {
         outln!(

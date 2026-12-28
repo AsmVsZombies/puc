@@ -31,7 +31,8 @@
 // cards/fodder) into a pos::Test.
 namespace pos {
 void load_wave(const Setting& setting, const Wave& wave,
-    const std::vector<pvz_emulator::object::zombie_type>& zombie_types, bool huge, Test& test);
+    const std::vector<pvz_emulator::object::zombie_type>& zombie_types,
+    const std::vector<bool>& kept_rows, bool huge, Test& test);
 }
 
 namespace {
@@ -86,7 +87,7 @@ void test_one(const Config& config, int repeat,
         for (size_t wave_idx = 0; wave_idx < config.waves.size(); wave_idx++) {
             const auto& wave = config.waves[wave_idx];
             pos::Test test;
-            pos::load_wave(config.setting, wave, zombie_types, huge, test);
+            pos::load_wave(config.setting, wave, zombie_types, {}, huge, test);
 
             w.scene.reset();
             w.scene.stop_spawn = true;

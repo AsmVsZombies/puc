@@ -243,6 +243,26 @@ pub fn pos(v: &Value, p: &Params) -> String {
         s.push('\n');
     }
 
+    // Integer range row: floored min/max x, or min/max tick in time mode.
+    s.push_str(if time_mode {
+        "时间范围"
+    } else {
+        "整数坐标"
+    });
+    for st in stats {
+        s.push(',');
+        if time_mode {
+            if i(st, "arrivedCount") > 0 {
+                s.push_str(&format!("\"{},{}\"", i(st, "minTick"), i(st, "maxTick")));
+            }
+        } else if i(st, "aliveCount") > 0 {
+            let min = f(st, "minX").unwrap_or(0.0).floor() as i64;
+            let max = f(st, "maxX").unwrap_or(0.0).floor() as i64;
+            s.push_str(&format!("\"{},{}\"", min, max));
+        }
+    }
+    s.push('\n');
+
     // Blank separator row, then the 累积概率 marker row.
     for _ in columns {
         s.push(',');
@@ -476,8 +496,10 @@ pub fn explode(v: &Value, p: &Params) -> String {
 
     let mut s = String::new();
 
-    // Section labels row: ",炮伤" + n_waves commas, repeated for 瞬伤 and 损伤.
-    for label in ["炮伤", "瞬伤", "损伤"] {
+    // Section labels row: ",炮伤" + n_waves commas, repeated for each group.
+    // 上行/本行/下行瞬伤 split 瞬伤 by the exploding jack's row relative to the plant.
+    const GROUPS: [&str; 6] = ["炮伤", "瞬伤", "损伤", "上行瞬伤", "本行瞬伤", "下行瞬伤"];
+    for label in GROUPS {
         s.push(',');
         s.push_str(label);
         for _ in 0..n_waves {
@@ -492,7 +514,7 @@ pub fn explode(v: &Value, p: &Params) -> String {
             s.push_str("时刻");
         }
         s.push(',');
-        for _ in 0..3 {
+        for _ in 0..GROUPS.len() {
             for h in &headers {
                 if hi < h.len() {
                     s.push_str(&h[hi]);
@@ -550,6 +572,8 @@ pub fn explode(v: &Value, p: &Params) -> String {
         let mut loss_se = Vec::with_capacity(n_waves);
         let mut explode_se = Vec::with_capacity(n_waves);
         let mut hp_se = Vec::with_capacity(n_waves);
+        let mut row_loss: [Vec<Option<f64>>; 3] = Default::default();
+        let mut row_se: [Vec<Option<f64>>; 3] = Default::default();
 
         for w in waves {
             let start = i(w, "startTick");
@@ -562,6 +586,10 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 loss_se.push(None);
                 explode_se.push(None);
                 hp_se.push(None);
+                for (l, se) in row_loss.iter_mut().zip(row_se.iter_mut()) {
+                    l.push(None);
+                    se.push(None);
+                }
             } else {
                 let idx = (tick - start) as usize;
                 let li = &infos[idx];
@@ -579,6 +607,12 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 loss_se.push(Some(sample_standard_error(explode + hp, sq_total, repeat)));
                 explode_se.push(Some(sample_standard_error(explode, sq_explode, repeat)));
                 hp_se.push(Some(sample_standard_error(hp, sq_hp, repeat)));
+                for (k, key) in ["fromUpper", "fromSame", "fromLower"].iter().enumerate() {
+                    let dmg = i(li, key) as f64 * 300.0;
+                    let sq_dmg = sq.map(|q| f(q, key).unwrap_or(0.0)).unwrap_or(0.0);
+                    row_loss[k].push(Some(dmg / r));
+                    row_se[k].push(Some(sample_standard_error(dmg, sq_dmg, repeat)));
+                }
             }
         }
 
@@ -588,6 +622,10 @@ pub fn explode(v: &Value, p: &Params) -> String {
         s.push(',');
         s.push_str(&to_string(&hp_loss, &hp_se));
         s.push(',');
+        for (l, se) in row_loss.iter().zip(&row_se) {
+            s.push_str(&to_string(l, se));
+            s.push(',');
+        }
         s.push('\n');
 
         tick += 1;

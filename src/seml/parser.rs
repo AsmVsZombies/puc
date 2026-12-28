@@ -10,6 +10,7 @@ use super::types::{
     Action, CardPos, CobPos, Config, Fodder, Params, ProtectKind, ProtectPos, Wave,
 };
 use super::zombie;
+use super::SemlType;
 
 pub struct Parsed {
     pub config: Config,
@@ -144,6 +145,9 @@ pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> 
             let v =
                 parse_zombie_type_arg(&mut seen, "types", &original, line_num, &line, None, false)?;
             params.zombies = Some(v);
+        } else if symbol.starts_with("rows:") {
+            let v = parse_rows_arg(&mut seen, &config.setting.scene, line_num, &line)?;
+            params.rows = Some(v);
         } else if symbol.starts_with("targetPos:") {
             let v = parse_int_arg(&mut seen, "targetPos", line_num, &line)?;
             params.target_x = Some(v);
@@ -604,6 +608,40 @@ fn parse_zombie_type_arg(
     Ok(types)
 }
 
+/// `rows:125` keeps only the zombies spawned in rows 1, 2 and 5.
+fn parse_rows_arg(
+    seen: &mut HashSet<&'static str>,
+    scene: &str,
+    line_num: usize,
+    line: &str,
+) -> R<Vec<i32>> {
+    if seen.contains("rows") {
+        return Err(e(line_num, &t!("seml_dup_param"), "rows"));
+    }
+    let value = arg_value(line);
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(e(line_num, &t!("seml_rows_digits"), &value));
+    }
+    let max = max_rows(scene);
+    let mut rows: Vec<i32> = Vec::new();
+    for c in value.chars() {
+        let row = c as i32 - '0' as i32;
+        if row < 1 || row > max {
+            return Err(e(
+                line_num,
+                &t!("seml_row_range", max = max),
+                &c.to_string(),
+            ));
+        }
+        if rows.contains(&row) {
+            return Err(e(line_num, &t!("seml_dup_row"), &c.to_string()));
+        }
+        rows.push(row);
+    }
+    seen.insert("rows");
+    Ok(rows)
+}
+
 // --- waves ------------------------------------------------------------------
 
 fn parse_wave(
@@ -892,13 +930,24 @@ fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
     let rows = parse_fodder_rows(line_num, rows_token, &scene)?;
     let col = parse_card_col(line_num, col_token)?;
 
-    let fodders: Vec<Fodder> = rows.iter().map(|(_, card)| *card).collect();
-    let positions: Vec<CardPos> = rows
+    // Stable: the backups of a repeated row stay in written order.
+    let mut sorted: Vec<(i32, Fodder)> = rows.iter().map(|(row, card, _)| (*row, *card)).collect();
+    sorted.sort_by_key(|(row, _)| *row);
+    let positions: Vec<CardPos> = sorted
         .iter()
         .map(|(row, _)| CardPos { row: *row, col })
         .collect();
 
     if symbol == "C" {
+        let has_repeated_row = sorted.windows(2).any(|w| w[0].0 == w[1].0);
+        if has_repeated_row && shovel_time.is_none() {
+            return Err(e(
+                line_num,
+                &t!("seml_repeated_row_need_shovel"),
+                rows_token,
+            ));
+        }
+        let fodders: Vec<Fodder> = sorted.iter().map(|(_, card)| *card).collect();
         let symbol = symbol.to_string();
         current_wave(config, line_num, line)?
             .actions
@@ -910,8 +959,12 @@ fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
                 positions,
             });
     } else {
-        let rows_len = rows_token.chars().count();
-        if rows_len < 2 {
+        for (i, (row, _, token)) in rows.iter().enumerate() {
+            if rows[..i].iter().any(|(prev, _, _)| prev == row) {
+                return Err(e(line_num, &t!("seml_dup_card_row"), token));
+            }
+        }
+        if rows.len() < 2 {
             return Err(e(line_num, &t!("seml_need_2_card_rows"), rows_token));
         }
         let (choose, waves) = parse_fodder_args(
@@ -919,8 +972,11 @@ fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
             &fodder_arg_tokens,
             rows.len() as i32,
             symbol == "C_POS",
+            shovel_time.is_some(),
             curr_wave_num,
         )?;
+        // Fodder types are a priority list in written order, not bound to rows.
+        let fodders: Vec<Fodder> = rows.iter().map(|(_, card, _)| *card).collect();
         let symbol = symbol.to_string();
         current_wave(config, line_num, line)?
             .actions
@@ -937,9 +993,11 @@ fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
     Ok(())
 }
 
-fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, Fodder)>> {
+/// Rows in written order, each with its source token; a repeated row is kept
+/// (plain `C` uses it for backups).
+fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, Fodder, String)>> {
     let chars: Vec<char> = token.chars().collect();
-    let mut rows: Vec<(i32, Fodder)> = Vec::new();
+    let mut rows: Vec<(i32, Fodder, String)> = Vec::new();
     let mut skip = false;
     for i in 0..chars.len() {
         if skip {
@@ -956,9 +1014,6 @@ fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, F
                 ))
             }
         };
-        if rows.iter().any(|(r, _)| *r == row) {
-            return Err(e(line_num, &t!("seml_dup_card_row"), &chars[i].to_string()));
-        }
         let mut card = Fodder::Normal;
         if let Some(next) = chars.get(i + 1) {
             if *next == '\'' {
@@ -969,9 +1024,8 @@ fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, F
                 skip = true;
             }
         }
-        rows.push((row, card));
+        rows.push((row, card, chars[i].to_string()));
     }
-    rows.sort_by_key(|(r, _)| *r);
     Ok(rows)
 }
 
@@ -998,6 +1052,7 @@ fn parse_fodder_args(
     tokens: &[&str],
     card_num: i32,
     must_provide_choose: bool,
+    has_shovel_time: bool,
     curr_wave_num: i32,
 ) -> R<(i32, Vec<i32>)> {
     let mut choose: Option<i32> = None;
@@ -1021,10 +1076,24 @@ fn parse_fodder_args(
         seen.insert(key);
 
         if key == "choose" {
-            match parse_natural(value) {
-                Some(n) if n >= 1 && n <= card_num => choose = Some(n),
-                _ => return Err(e(line_num, &t!("seml_choose_range", max = card_num), value)),
+            let n = match parse_natural(value) {
+                Some(n) if n >= 1 => n,
+                _ => {
+                    return Err(e(
+                        line_num,
+                        &t!("seml_value_positive_int", name = "choose"),
+                        value,
+                    ))
+                }
+            };
+            if n > card_num && !has_shovel_time {
+                return Err(e(
+                    line_num,
+                    &t!("seml_choose_exceeds_rows", n = card_num),
+                    value,
+                ));
             }
+            choose = Some(n);
         } else if key == "waves" {
             let mut ws: Vec<i32> = Vec::new();
             for wt in value.split(',') {
@@ -1210,6 +1279,40 @@ fn parse_set(variables: &mut Vec<(String, f64)>, line_num: usize, line: &str) ->
         variables.push((var_name.to_string(), val));
     }
     Ok(())
+}
+
+// --- #! directive -----------------------------------------------------------
+
+/// Reads the `#! <type>` directive. It is an ordinary comment to the parser, but
+/// may only appear on the first line so a misplaced one is not silently ignored.
+pub(crate) fn parse_directive(text: &str) -> R<Option<SemlType>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = raw.trim();
+        if !line.starts_with("#!") {
+            continue;
+        }
+        if i != 0 {
+            return Err(e(i + 1, &t!("seml_directive_not_first"), line));
+        }
+        let value = line[2..].split('#').next().unwrap_or("").trim();
+        if value.is_empty() {
+            return Err(e(1, &t!("seml_directive_empty"), line));
+        }
+        return match SemlType::from_alias(value) {
+            Some(kind) => Ok(Some(kind)),
+            None => Err(e(
+                1,
+                &t!("seml_unknown_type"),
+                &t!(
+                    "seml_supported_types",
+                    value = value,
+                    types = SemlType::ALIASES.join(", ")
+                ),
+            )),
+        };
+    }
+    Ok(None)
 }
 
 // --- helpers ----------------------------------------------------------------
@@ -1404,5 +1507,184 @@ C_POS 446 1256 9 choose:3 waves:1,5
             .map(|_| ())
             .unwrap_err();
         assert!(err.contains("未知符号"), "got: {err}");
+    }
+
+    fn fodder_action(text: &str) -> serde_json::Value {
+        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
+        serde_json::to_value(&parsed.config.waves[0].actions[0]).unwrap()
+    }
+
+    fn parse_err(text: &str) -> String {
+        rust_i18n::set_locale("zh"); // assert against the default-locale wording
+        parse(text, false, WaveNumbering::Contiguous)
+            .map(|_| ())
+            .unwrap_err()
+    }
+
+    #[test]
+    fn fixed_fodder_repeated_row_needs_shovel_time() {
+        let err = parse_err("scene:PE\nw 601\nC 300 11 9\n");
+        assert!(err.contains("重复用卡行时需提供铲除时机"), "got: {err}");
+        assert!(err.contains("\"11\""), "got: {err}");
+    }
+
+    #[test]
+    fn fixed_fodder_repeated_rows_become_sorted_backups() {
+        let action = fodder_action("scene:PE\nw 601\nC 300~600 2\"1'21 9\n");
+        assert_eq!(
+            action,
+            json!({
+                "op": "FixedFodder",
+                "symbol": "C",
+                "time": 300,
+                "shovelTime": 600,
+                "fodders": ["Puff", "Normal", "Pot", "Normal"],
+                "positions": [
+                    {"row": 1, "col": 9}, {"row": 1, "col": 9},
+                    {"row": 2, "col": 9}, {"row": 2, "col": 9}
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn smart_fodder_rejects_repeated_row() {
+        let err = parse_err("scene:PE\nw 601\nC_POS 300~600 252 9 choose:2\n");
+        assert!(err.contains("用卡行重复"), "got: {err}");
+        assert!(err.contains("\"2\""), "got: {err}");
+    }
+
+    #[test]
+    fn smart_fodder_needs_two_parsed_rows() {
+        let err = parse_err("scene:PE\nw 601\nC_NUM 300 1' 9\n");
+        assert!(err.contains("请提供至少 2 个用卡行"), "got: {err}");
+    }
+
+    #[test]
+    fn smart_fodder_choose_validation() {
+        let err = parse_err("scene:PE\nw 601\nC_POS 300 25 9 choose:0\n");
+        assert!(err.contains("choose 的值应为正整数"), "got: {err}");
+
+        let err = parse_err("scene:PE\nw 601\nC_NUM 300 25 9 choose:3\n");
+        assert!(
+            err.contains("choose 的值超过用卡行数 (2) 时需提供铲除时机"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn smart_fodder_choose_may_exceed_rows_with_shovel_time() {
+        let action = fodder_action("scene:PE\nw 601\nC_NUM 300~600 25 9 choose:3\n");
+        assert_eq!(
+            action,
+            json!({
+                "op": "SmartFodder",
+                "symbol": "C_NUM",
+                "time": 300,
+                "shovelTime": 600,
+                "fodders": ["Normal", "Normal"],
+                "positions": [{"row": 2, "col": 9}, {"row": 5, "col": 9}],
+                "choose": 3,
+                "waves": []
+            })
+        );
+    }
+
+    #[test]
+    fn smart_fodder_keeps_fodders_in_written_order() {
+        let action = fodder_action("scene:PE\nw 601\nC_NUM 300 5'2\"1 9 choose:2\n");
+        assert_eq!(action["fodders"], json!(["Puff", "Pot", "Normal"]));
+        assert_eq!(
+            action["positions"],
+            json!([{"row": 1, "col": 9}, {"row": 2, "col": 9}, {"row": 5, "col": 9}])
+        );
+    }
+
+    #[test]
+    fn rows_header_parses_and_validates() {
+        let parsed = parse(
+            "scene:PE\nrows:152\nw 601\nP 300 2 9\n",
+            false,
+            WaveNumbering::Contiguous,
+        )
+        .expect("parse ok");
+        assert_eq!(parsed.params.rows, Some(vec![1, 5, 2]));
+
+        let parsed = parse(
+            "scene:PE\nrows:16\nw 601\n",
+            false,
+            WaveNumbering::Contiguous,
+        )
+        .expect("row 6 allowed in pool scenes");
+        assert_eq!(parsed.params.rows, Some(vec![1, 6]));
+
+        let err = parse_err("scene:DE\nrows:16\nw 601\n");
+        assert!(
+            err.contains("行应为 1~5 内的整数") && err.contains("\"6\""),
+            "got: {err}"
+        );
+        let err = parse_err("scene:PE\nrows:10\nw 601\n");
+        assert!(
+            err.contains("行应为 1~6 内的整数") && err.contains("\"0\""),
+            "got: {err}"
+        );
+        let err = parse_err("scene:PE\nrows:121\nw 601\n");
+        assert!(
+            err.contains("行重复") && err.contains("\"1\""),
+            "got: {err}"
+        );
+        let err = parse_err("scene:PE\nrows:1,2\nw 601\n");
+        assert!(
+            err.contains("rows 的值应为数字, 每一位代表一行"),
+            "got: {err}"
+        );
+        let err = parse_err("scene:PE\nrows:\nw 601\n");
+        assert!(
+            err.contains("rows 的值应为数字, 每一位代表一行"),
+            "got: {err}"
+        );
+        let err = parse_err("scene:PE\nrows:1\nrows:2\nw 601\n");
+        assert!(
+            err.contains("参数重复") && err.contains("第 3 行"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn directive_resolves_type_aliases() {
+        assert_eq!(
+            parse_directive("#! pos\nscene:PE\n"),
+            Ok(Some(SemlType::Pos))
+        );
+        assert_eq!(parse_directive("#!EXPLODE\n"), Ok(Some(SemlType::Explode)));
+        assert_eq!(parse_directive("  #! 刷新\n"), Ok(Some(SemlType::Refresh)));
+        assert_eq!(
+            parse_directive("#! 存活 # comment\n"),
+            Ok(Some(SemlType::Survive))
+        );
+        assert_eq!(
+            parse_directive("\u{feff}#! reuse\r\nncobs:1\r\n"),
+            Ok(Some(SemlType::Reuse))
+        );
+        assert_eq!(parse_directive("scene:PE # #! pos\nw 601\n"), Ok(None));
+        assert_eq!(parse_directive(""), Ok(None));
+    }
+
+    #[test]
+    fn directive_errors() {
+        rust_i18n::set_locale("zh"); // assert against the default-locale wording
+        let err = parse_directive("scene:PE\n#! pos\n").unwrap_err();
+        assert!(
+            err.contains("第 2 行") && err.contains("测试项目预设必须位于第一行"),
+            "got: {err}"
+        );
+        let err = parse_directive("#!   # nothing\n").unwrap_err();
+        assert!(err.contains("缺少测试项目"), "got: {err}");
+        let err = parse_directive("#! posx\n").unwrap_err();
+        assert!(
+            err.contains("未知测试项目") && err.contains("posx"),
+            "got: {err}"
+        );
+        assert!(err.contains("坐标"), "should list supported names: {err}");
     }
 }
