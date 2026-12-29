@@ -10,6 +10,7 @@ pub mod format;
 pub mod parser;
 pub mod plant;
 pub mod reuse;
+pub mod stats;
 pub mod string;
 pub mod types;
 pub mod zombie;

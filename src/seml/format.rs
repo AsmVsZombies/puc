@@ -5,6 +5,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::stats::{edge_bound, Round};
 use super::types::Params;
 use super::zombie;
 
@@ -49,7 +50,14 @@ pub(super) fn no_neg_zero(v: f64, dp: i32) -> f64 {
     }
 }
 
-fn fmt_pct(mean: f64, se: f64, show_std: bool) -> String {
+/// `n` is the number of independent units behind the estimate; with `std:`
+/// on, an estimate of exactly 0% or 100% shows its one-sided 95% bound.
+fn fmt_pct(mean: f64, se: f64, n: i64, show_std: bool) -> String {
+    if show_std {
+        if let Some(b) = edge_bound(mean, 100.0, n, Round::Decimals(2)) {
+            return format!("{}%", b);
+        }
+    }
     let mean = no_neg_zero(mean, 2);
     if show_std {
         format!("{:.2}±{:.2}%", mean, no_neg_zero(se, 2))
@@ -60,6 +68,9 @@ fn fmt_pct(mean: f64, se: f64, show_std: bool) -> String {
 
 fn fmt_prob(q: f64, total: i64, show_std: bool) -> String {
     if show_std {
+        if let Some(b) = edge_bound(q, 1.0, total, Round::Decimals(6)) {
+            return b;
+        }
         let se = if total > 0 {
             (q * (1.0 - q) / total as f64).sqrt()
         } else {
@@ -133,7 +144,7 @@ pub fn pos(v: &Value, p: &Params, compact: bool) {
                 "  {:<6} {:<8} {:<14} {:<10} {:<8} {:<8}",
                 wave,
                 zname,
-                fmt_pct(mean, se, p.show_std),
+                fmt_pct(mean, se, total, p.show_std),
                 arrived,
                 min,
                 max
@@ -151,7 +162,7 @@ pub fn pos(v: &Value, p: &Params, compact: bool) {
                 "  {:<6} {:<8} {:<14} {:<10} {:<8} {:<8}",
                 wave,
                 zname,
-                fmt_pct(mean, se, p.show_std),
+                fmt_pct(mean, se, total, p.show_std),
                 alive,
                 min,
                 max
@@ -290,7 +301,7 @@ pub fn smash(v: &Value, p: &Params, compact: bool) {
         outln!(
             "  {:<6} {:<16} {:<10} {}",
             wave,
-            fmt_pct(mean, se, p.show_std),
+            fmt_pct(mean, se, total, p.show_std),
             format!("{}/{}", smashed, total),
             by_row.join(" "),
         );
@@ -320,7 +331,7 @@ pub fn smash(v: &Value, p: &Params, compact: bool) {
             outln!(
                 "  [{}] {} ({}/{})",
                 ops,
-                fmt_pct(mean, se, p.show_std),
+                fmt_pct(mean, se, total, p.show_std),
                 smashed,
                 total,
             );
@@ -423,10 +434,11 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     // 总计 column: probability of at least one accident across the round's waves
     // (1 - prod(1 - rate)) with a correlation-aware SE, computed by the emulator
     // (waves share the round's roster, so a marginal SE combination would be wrong).
-    let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
+    let total_avg = v.get("total").map_or((0.0, 0.0, 0), |t| {
         (
             f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,
             f(t, "averageAccidentRateSe").unwrap_or(0.0) * 100.0,
+            i(t, "averageAccidentRateCount"),
         )
     });
     let total_rows = refresh_total_map(v.get("total"));
@@ -458,9 +470,10 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     for col in cols {
         let mean = f(col, "averageAccidentRate").unwrap_or(0.0) * 100.0;
         let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
-        line.push_str(&format!("{:<12}", fmt_pct(mean, se, show_std)));
+        let n = i(col, "averageAccidentRateCount");
+        line.push_str(&format!("{:<12}", fmt_pct(mean, se, n, show_std)));
     }
-    line.push_str(&fmt_pct(total_avg.0, total_avg.1, show_std));
+    line.push_str(&fmt_pct(total_avg.0, total_avg.1, total_avg.2, show_std));
     outln!("{}", line);
 
     if compact {
@@ -485,21 +498,26 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
         let mut line = format!("  {:<16}", label);
         for cell in &comp.cells {
             match cell {
-                Some((m, se)) => line.push_str(&format!("{:<12}", fmt_pct(*m, *se, show_std))),
+                Some((m, se, n)) => {
+                    line.push_str(&format!("{:<12}", fmt_pct(*m, *se, *n, show_std)))
+                }
                 None => line.push_str(&format!("{:<12}", "—")),
             }
         }
-        let (tm, tse) = total_rows
+        let (tm, tse, tn) = total_rows
             .get(&comp.key)
             .copied()
             .expect("refresh total row missing for composition");
-        line.push_str(&fmt_pct(tm, tse, show_std));
+        line.push_str(&fmt_pct(tm, tse, tn, show_std));
         outln!("{}", line);
     }
 }
 
-/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%).
-fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32>, (f64, f64)> {
+/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%,
+/// reroll count; 0 when absent).
+fn refresh_total_map(
+    total: Option<&Value>,
+) -> std::collections::HashMap<Vec<i32>, (f64, f64, i64)> {
     let mut m = std::collections::HashMap::new();
     if let Some(t) = total {
         for row in arr(t, "rows") {
@@ -513,6 +531,7 @@ fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32
                 (
                     f(row, "mean").unwrap_or(0.0) * 100.0,
                     f(row, "se").unwrap_or(0.0) * 100.0,
+                    i(row, "count"),
                 ),
             );
         }
@@ -534,14 +553,14 @@ fn header_descs(h: &Value) -> Vec<String> {
 /// One zombie composition aligned across all wave columns.
 struct RefreshComp {
     key: Vec<i32>,
-    cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
+    cells: Vec<Option<(f64, f64, i64)>>, // (mean%, se%, reroll count) per column
 }
 
 /// Aligns compositions across columns in a single pass (compositions are shared,
 /// keyed by sorted type set), ordered by descending displayed 总计 rate.
 fn refresh_comps(
     cols: &[Value],
-    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64)>,
+    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64, i64)>,
 ) -> Vec<RefreshComp> {
     use std::collections::HashMap;
     let n = cols.len();
@@ -556,6 +575,7 @@ fn refresh_comps(
             key.sort_unstable();
             let mean = f(row, "mean").unwrap_or(0.0) * 100.0;
             let se = f(row, "se").unwrap_or(0.0) * 100.0;
+            let count = i(row, "count");
             let at = *idx.entry(key.clone()).or_insert_with(|| {
                 comps.push(RefreshComp {
                     key: key.clone(),
@@ -563,7 +583,7 @@ fn refresh_comps(
                 });
                 comps.len() - 1
             });
-            comps[at].cells[ci] = Some((mean, se));
+            comps[at].cells[ci] = Some((mean, se, count));
         }
     }
     comps.sort_by(|a, b| {
@@ -678,7 +698,7 @@ pub fn survive(v: &Value, p: &Params, _compact: bool) {
             "  {:<6} {:<8} {:<14} {:<10} {:<10.1} {:<10.1}",
             wave,
             zname,
-            fmt_pct(mean, se, p.show_std),
+            fmt_pct(mean, se, total, p.show_std),
             hit,
             hit_avg,
             not_hit_avg

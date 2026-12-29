@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::format::no_neg_zero;
+use super::stats::{edge_bound, total_loss_bound, zero_mean_bound, Round, BITE_TIER, EXPLODE_TIER};
 use super::types::Params;
 use super::zombie;
 
@@ -68,6 +69,16 @@ fn format_mean_std(mean: f64, sd: f64, suffix: &str, fallback_precision: i32) ->
         "{:.*}{}±{:.*}{}",
         p, mean_rounded, suffix, p, sd_rounded, suffix
     )
+}
+
+/// [`format_mean_std`] for a proportion shown as `mean = p * scale` over `n`
+/// independent units, except that p == 0 or 1 shows its one-sided 95% bound
+/// at 2 significant figures.
+fn format_rate_std(mean: f64, sd: f64, scale: f64, n: i64, suffix: &str, fallback: i32) -> String {
+    match edge_bound(mean, scale, n, Round::SigFigs(2)) {
+        Some(b) => format!("{}{}", b, suffix),
+        None => format_mean_std(mean, sd, suffix, fallback),
+    }
 }
 
 /// `vendor/common/test.h::sample_standard_error`.
@@ -192,7 +203,7 @@ pub fn pos(v: &Value, p: &Params) -> String {
         let (mean, se) = rate_pct(num, total);
         s.push(',');
         if show_std {
-            s.push_str(&format_mean_std(mean, se, "%", 2));
+            s.push_str(&format_rate_std(mean, se, 100.0, total, "%", 2));
         } else {
             s.push_str(&format!("{:.2}%", mean));
         }
@@ -313,7 +324,7 @@ pub fn pos(v: &Value, p: &Params) -> String {
                 let q = cumulative[idx] as f64 / total as f64;
                 if show_std {
                     let se = (q * (1.0 - q) / total as f64).sqrt();
-                    s.push_str(&format_mean_std(q, se, "", 6));
+                    s.push_str(&format_rate_std(q, se, 1.0, total, "", 6));
                 } else {
                     s.push_str(&format!("{:.6}", q));
                 }
@@ -352,7 +363,7 @@ pub fn smash(v: &Value, scene: &str, p: &Params) -> String {
             } else {
                 0.0
             };
-            format_mean_std(mean, se, "%", 2)
+            format_rate_std(mean, se, k, total, "%", 2)
         } else {
             format!("{:.2}%", mean)
         }
@@ -526,41 +537,45 @@ pub fn explode(v: &Value, p: &Params) -> String {
         s.push('\n');
     }
 
-    // Per-tick data rows.
-    let to_string = |vals: &[Option<f64>], ses: &[Option<f64>]| -> String {
-        let valid_count = vals.iter().filter(|x| x.is_some()).count();
-        let mut min_idx: Option<usize> = None;
-        if valid_count > 1 {
-            let mut min: Option<f64> = None;
-            for (idx, val) in vals.iter().enumerate() {
-                if let Some(x) = val {
-                    if min.is_none_or(|m| *x <= m) {
-                        min = Some(*x);
-                        min_idx = Some(idx);
+    // Per-tick data rows. `bounds[idx]`, when set, replaces `mean±se` with a
+    // one-sided bound (see `stats::zero_mean_bound` / `total_loss_bound`).
+    let to_string =
+        |vals: &[Option<f64>], ses: &[Option<f64>], bounds: &[Option<String>]| -> String {
+            let valid_count = vals.iter().filter(|x| x.is_some()).count();
+            let mut min_idx: Option<usize> = None;
+            if valid_count > 1 {
+                let mut min: Option<f64> = None;
+                for (idx, val) in vals.iter().enumerate() {
+                    if let Some(x) = val {
+                        if min.is_none_or(|m| *x <= m) {
+                            min = Some(*x);
+                            min_idx = Some(idx);
+                        }
                     }
                 }
             }
-        }
-        let mut out = String::new();
-        for (idx, val) in vals.iter().enumerate() {
-            if let Some(x) = val {
-                let cell = if show_std {
-                    format_mean_std(*x, ses[idx].unwrap_or(0.0), "", 3)
-                } else {
-                    format!("{:.3}", x)
-                };
-                if min_idx == Some(idx) {
-                    out.push('[');
-                    out.push_str(&cell);
-                    out.push(']');
-                } else {
-                    out.push_str(&cell);
+            let mut out = String::new();
+            for (idx, val) in vals.iter().enumerate() {
+                if let Some(x) = val {
+                    let cell = if show_std {
+                        bounds[idx]
+                            .clone()
+                            .unwrap_or_else(|| format_mean_std(*x, ses[idx].unwrap_or(0.0), "", 3))
+                    } else {
+                        format!("{:.3}", x)
+                    };
+                    if min_idx == Some(idx) {
+                        out.push('[');
+                        out.push_str(&cell);
+                        out.push(']');
+                    } else {
+                        out.push_str(&cell);
+                    }
                 }
+                out.push(',');
             }
-            out.push(',');
-        }
-        out
-    };
+            out
+        };
 
     let mut tick = first;
     while tick <= last {
@@ -574,6 +589,7 @@ pub fn explode(v: &Value, p: &Params) -> String {
         let mut hp_se = Vec::with_capacity(n_waves);
         let mut row_loss: [Vec<Option<f64>>; 3] = Default::default();
         let mut row_se: [Vec<Option<f64>>; 3] = Default::default();
+        let mut loss_bounds: Vec<Option<String>> = Vec::with_capacity(n_waves);
 
         for w in waves {
             let start = i(w, "startTick");
@@ -586,6 +602,7 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 loss_se.push(None);
                 explode_se.push(None);
                 hp_se.push(None);
+                loss_bounds.push(None);
                 for (l, se) in row_loss.iter_mut().zip(row_se.iter_mut()) {
                     l.push(None);
                     se.push(None);
@@ -604,9 +621,12 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 let sq_explode = sq.map(|q| f(q, "explode").unwrap_or(0.0)).unwrap_or(0.0);
                 let sq_hp = sq.map(|q| f(q, "hp").unwrap_or(0.0)).unwrap_or(0.0);
                 let sq_total = sq.map(|q| f(q, "total").unwrap_or(0.0)).unwrap_or(0.0);
+                let e_se = sample_standard_error(explode, sq_explode, repeat);
+                let h_se = sample_standard_error(hp, sq_hp, repeat);
                 loss_se.push(Some(sample_standard_error(explode + hp, sq_total, repeat)));
-                explode_se.push(Some(sample_standard_error(explode, sq_explode, repeat)));
-                hp_se.push(Some(sample_standard_error(hp, sq_hp, repeat)));
+                explode_se.push(Some(e_se));
+                hp_se.push(Some(h_se));
+                loss_bounds.push(total_loss_bound(explode / r, e_se, hp / r, h_se, repeat));
                 for (k, key) in ["fromUpper", "fromSame", "fromLower"].iter().enumerate() {
                     let dmg = i(li, key) as f64 * 300.0;
                     let sq_dmg = sq.map(|q| f(q, key).unwrap_or(0.0)).unwrap_or(0.0);
@@ -616,14 +636,27 @@ pub fn explode(v: &Value, p: &Params) -> String {
             }
         }
 
-        s.push_str(&to_string(&loss, &loss_se));
+        let zero_bounds = |vals: &[Option<f64>], tier: f64| -> Vec<Option<String>> {
+            vals.iter()
+                .map(|v| v.and_then(|x| zero_mean_bound(x, tier, repeat)))
+                .collect()
+        };
+        s.push_str(&to_string(&loss, &loss_se, &loss_bounds));
         s.push(',');
-        s.push_str(&to_string(&explode_loss, &explode_se));
+        s.push_str(&to_string(
+            &explode_loss,
+            &explode_se,
+            &zero_bounds(&explode_loss, EXPLODE_TIER),
+        ));
         s.push(',');
-        s.push_str(&to_string(&hp_loss, &hp_se));
+        s.push_str(&to_string(
+            &hp_loss,
+            &hp_se,
+            &zero_bounds(&hp_loss, BITE_TIER),
+        ));
         s.push(',');
         for (l, se) in row_loss.iter().zip(&row_se) {
-            s.push_str(&to_string(l, se));
+            s.push_str(&to_string(l, se, &zero_bounds(l, EXPLODE_TIER)));
             s.push(',');
         }
         s.push('\n');
@@ -658,9 +691,9 @@ pub fn refresh(v: &Value, p: &Params) -> String {
     let require: BTreeSet<i32> = p.require.clone().unwrap_or_default().into_iter().collect();
     let ban: BTreeSet<i32> = p.ban.clone().unwrap_or_default().into_iter().collect();
 
-    let fmt_cell = |mean: f64, se: f64| -> String {
+    let fmt_cell = |mean: f64, se: f64, n: i64| -> String {
         if show_std {
-            format_mean_std(mean, se, "%", 3)
+            format_rate_std(mean, se, 100.0, n, "%", 3)
         } else {
             format!("{:.3}%", no_neg_zero(mean, 3))
         }
@@ -668,10 +701,11 @@ pub fn refresh(v: &Value, p: &Params) -> String {
 
     // 总计 column: emulator-computed probability of at least one accident across
     // the round's waves (1 - prod(1 - rate)) with a correlation-aware SE.
-    let total_avg = v.get("total").map_or((0.0, 0.0), |t| {
+    let total_avg = v.get("total").map_or((0.0, 0.0, 0), |t| {
         (
             f(t, "averageAccidentRate").unwrap_or(0.0) * 100.0,
             f(t, "averageAccidentRateSe").unwrap_or(0.0) * 100.0,
+            i(t, "averageAccidentRateCount"),
         )
     });
     let total_rows = refresh_total_map(v.get("total"));
@@ -732,10 +766,10 @@ pub fn refresh(v: &Value, p: &Params) -> String {
     for col in cols {
         let mean = f(col, "averageAccidentRate").unwrap_or(0.0) * 100.0;
         let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
-        s.push_str(&fmt_cell(mean, se));
+        s.push_str(&fmt_cell(mean, se, i(col, "averageAccidentRateCount")));
         s.push(',');
     }
-    s.push_str(&fmt_cell(total_avg.0, total_avg.1));
+    s.push_str(&fmt_cell(total_avg.0, total_avg.1, total_avg.2));
     s.push('\n');
 
     // One row per composition (shared across waves), ordered by descending total.
@@ -744,24 +778,27 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         s.push_str(&zombie_types_to_names(&set, "　"));
         s.push(',');
         for cell in &comp.cells {
-            if let Some((m, se)) = cell {
-                s.push_str(&fmt_cell(*m, *se));
+            if let Some((m, se, n)) = cell {
+                s.push_str(&fmt_cell(*m, *se, *n));
             }
             s.push(',');
         }
-        let (tm, tse) = total_rows
+        let (tm, tse, tn) = total_rows
             .get(&comp.key)
             .copied()
             .expect("refresh total row missing for composition");
-        s.push_str(&fmt_cell(tm, tse));
+        s.push_str(&fmt_cell(tm, tse, tn));
         s.push('\n');
     }
 
     s
 }
 
-/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%).
-fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32>, (f64, f64)> {
+/// Maps each composition (sorted type set) to its cross-wave total (mean%, se%,
+/// reroll count; 0 when absent).
+fn refresh_total_map(
+    total: Option<&Value>,
+) -> std::collections::HashMap<Vec<i32>, (f64, f64, i64)> {
     let mut m = std::collections::HashMap::new();
     if let Some(t) = total {
         for row in arr(t, "rows") {
@@ -772,6 +809,7 @@ fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32
                 (
                     f(row, "mean").unwrap_or(0.0) * 100.0,
                     f(row, "se").unwrap_or(0.0) * 100.0,
+                    i(row, "count"),
                 ),
             );
         }
@@ -782,14 +820,14 @@ fn refresh_total_map(total: Option<&Value>) -> std::collections::HashMap<Vec<i32
 /// One zombie composition aligned across all wave columns.
 struct RefreshComp {
     key: Vec<i32>,
-    cells: Vec<Option<(f64, f64)>>, // (mean%, se%) per column
+    cells: Vec<Option<(f64, f64, i64)>>, // (mean%, se%, reroll count) per column
 }
 
 /// Aligns compositions across columns in a single pass (compositions are shared,
 /// keyed by sorted type set), ordered by descending displayed 总计 rate.
 fn refresh_comps(
     cols: &[Value],
-    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64)>,
+    total_rows: &std::collections::HashMap<Vec<i32>, (f64, f64, i64)>,
 ) -> Vec<RefreshComp> {
     use std::collections::HashMap;
     let n = cols.len();
@@ -801,6 +839,7 @@ fn refresh_comps(
             key.sort_unstable();
             let mean = f(row, "mean").unwrap_or(0.0) * 100.0;
             let se = f(row, "se").unwrap_or(0.0) * 100.0;
+            let count = i(row, "count");
             let at = *idx.entry(key.clone()).or_insert_with(|| {
                 comps.push(RefreshComp {
                     key: key.clone(),
@@ -808,7 +847,7 @@ fn refresh_comps(
                 });
                 comps.len() - 1
             });
-            comps[at].cells[ci] = Some((mean, se));
+            comps[at].cells[ci] = Some((mean, se, count));
         }
     }
     comps.sort_by(|a, b| {
@@ -861,10 +900,11 @@ pub fn survive(v: &Value, p: &Params) -> String {
     // 受击率 row.
     s.push_str("受击率");
     for st in stats {
-        let (mean, se) = rate_pct(i(st, "hitCount"), i(st, "totalCount"));
+        let total = i(st, "totalCount");
+        let (mean, se) = rate_pct(i(st, "hitCount"), total);
         s.push(',');
         if show_std {
-            s.push_str(&format_mean_std(mean, se, "%", 2));
+            s.push_str(&format_rate_std(mean, se, 100.0, total, "%", 2));
         } else {
             s.push_str(&format!("{:.2}%", mean));
         }
