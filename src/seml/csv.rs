@@ -13,7 +13,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::format::no_neg_zero;
+use super::format::{explode_pair, explode_row_pair, no_neg_zero};
 use super::stats::{edge_bound, total_loss_bound, zero_mean_bound, Round, BITE_TIER, EXPLODE_TIER};
 use super::types::Params;
 use super::zombie;
@@ -595,6 +595,7 @@ pub fn explode(v: &Value, p: &Params) -> String {
             let start = i(w, "startTick");
             let infos = arr(w, "lossInfos");
             let sqs = arr(w, "lossSumSq");
+            let rbs = arr(w, "rb");
             if tick < start || tick >= start + infos.len() as i64 {
                 loss.push(None);
                 explode_loss.push(None);
@@ -608,30 +609,41 @@ pub fn explode(v: &Value, p: &Params) -> String {
                     se.push(None);
                 }
             } else {
+                // 瞬伤 and its row split combine the realized explosion damage
+                // with the pop-timing-averaged estimate (`rb`, see
+                // stats::ExplodePair); 损伤 is the realized hp loss.
                 let idx = (tick - start) as usize;
                 let li = &infos[idx];
                 let sq = sqs.get(idx);
-                let explode =
-                    (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64 * 300.0;
+                let rb = rbs.get(idx);
+                let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
+                let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
+                let pair = explode_pair(li, sq, rb);
+                let beta = pair.beta(repeat);
+                let explode = pair.mean(beta, repeat);
+                let e_se = pair.se(beta, repeat);
                 let hp = i(li, "hpLoss") as f64;
                 let r = repeat as f64;
-                loss.push(Some((explode + hp) / r));
-                explode_loss.push(Some(explode / r));
+                let h_se = sample_standard_error(hp, sq_f("hp"), repeat);
+                loss.push(Some(explode + hp / r));
+                explode_loss.push(Some(explode));
                 hp_loss.push(Some(hp / r));
-                let sq_explode = sq.map(|q| f(q, "explode").unwrap_or(0.0)).unwrap_or(0.0);
-                let sq_hp = sq.map(|q| f(q, "hp").unwrap_or(0.0)).unwrap_or(0.0);
-                let sq_total = sq.map(|q| f(q, "total").unwrap_or(0.0)).unwrap_or(0.0);
-                let e_se = sample_standard_error(explode, sq_explode, repeat);
-                let h_se = sample_standard_error(hp, sq_hp, repeat);
-                loss_se.push(Some(sample_standard_error(explode + hp, sq_total, repeat)));
+                loss_se.push(Some(pair.total_se(
+                    beta,
+                    hp,
+                    sq_f("hp"),
+                    sq_f("total"),
+                    rb_f("totalSq"),
+                    repeat,
+                )));
                 explode_se.push(Some(e_se));
                 hp_se.push(Some(h_se));
-                loss_bounds.push(total_loss_bound(explode / r, e_se, hp / r, h_se, repeat));
+                loss_bounds.push(total_loss_bound(explode, e_se, hp / r, h_se, repeat));
                 for (k, key) in ["fromUpper", "fromSame", "fromLower"].iter().enumerate() {
-                    let dmg = i(li, key) as f64 * 300.0;
-                    let sq_dmg = sq.map(|q| f(q, key).unwrap_or(0.0)).unwrap_or(0.0);
-                    row_loss[k].push(Some(dmg / r));
-                    row_se[k].push(Some(sample_standard_error(dmg, sq_dmg, repeat)));
+                    // The total's beta keeps the three rows summing to 瞬伤.
+                    let row = explode_row_pair(li, sq, rb, key);
+                    row_loss[k].push(Some(row.mean(beta, repeat)));
+                    row_se[k].push(Some(row.se(beta, repeat)));
                 }
             }
         }

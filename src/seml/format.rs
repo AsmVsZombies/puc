@@ -5,7 +5,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::stats::{edge_bound, Round};
+use super::stats::{edge_bound, ExplodePair, Round};
 use super::types::Params;
 use super::zombie;
 
@@ -366,8 +366,41 @@ fn effective_smash_ops(actions: &[(i64, String)], states: &[Value]) -> String {
 
 // --- explode ----------------------------------------------------------------
 
+/// Run sums of the realized explosion damage (`lossInfos` / `lossSumSq`) and
+/// the pop-timing-averaged estimate (`rb`) for one tick of an explode wave.
+pub(super) fn explode_pair(li: &Value, sq: Option<&Value>, rb: Option<&Value>) -> ExplodePair {
+    let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
+    let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
+    ExplodePair {
+        x: (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64 * 300.0,
+        xx: sq_f("explode"),
+        a: rb_f("explode"),
+        aa: rb_f("explodeSq"),
+        dd: rb_f("diffSq"),
+    }
+}
+
+/// [`explode_pair`] for one row split (`fromUpper` / `fromSame` / `fromLower`).
+pub(super) fn explode_row_pair(
+    li: &Value,
+    sq: Option<&Value>,
+    rb: Option<&Value>,
+    key: &str,
+) -> ExplodePair {
+    let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
+    let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
+    ExplodePair {
+        x: i(li, key) as f64 * 300.0,
+        xx: sq_f(key),
+        a: rb_f(key),
+        aa: rb_f(&format!("{key}Sq")),
+        dd: rb_f(&format!("{key}DiffSq")),
+    }
+}
+
 pub fn explode(v: &Value, _p: &Params, compact: bool) {
-    let repeat = i(v, "repeat").max(1) as f64;
+    let repeat_n = i(v, "repeat").max(1);
+    let repeat = repeat_n as f64;
     let waves = arr(v, "waves");
 
     outln!("seml explode repeat={}", i(v, "repeat"));
@@ -396,16 +429,24 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
             t!("seml_hp_loss")
         );
 
+        // Expected explosions per run (same estimate as csv::explode) and
+        // realized hp loss.
         let loss = arr(wave, "lossInfos");
+        let sqs = arr(wave, "lossSumSq");
+        let rbs = arr(wave, "rb");
         let end_tick = start_tick + loss.len().saturating_sub(1) as i64;
         for (idx, li) in loss.iter().enumerate() {
             let tick = start_tick + idx as i64;
             if compact && !sample_tick(tick, start_tick, end_tick) {
                 continue;
             }
-            let upper = i(li, "fromUpper") as f64 / repeat;
-            let same = i(li, "fromSame") as f64 / repeat;
-            let lower = i(li, "fromLower") as f64 / repeat;
+            let (sq, rb) = (sqs.get(idx), rbs.get(idx));
+            let beta = explode_pair(li, sq, rb).beta(repeat_n);
+            let count =
+                |key: &str| explode_row_pair(li, sq, rb, key).mean(beta, repeat_n) / 300.0;
+            let upper = count("fromUpper");
+            let same = count("fromSame");
+            let lower = count("fromLower");
             let hp = i(li, "hpLoss") as f64 / repeat;
             outln!(
                 "    {:<8} {:<10.1} {:<10.1} {:<10.1} {:<12.1}",

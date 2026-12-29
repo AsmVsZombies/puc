@@ -140,6 +140,90 @@ pub fn total_loss_bound(
     Some(format!("<{}", fmt_dp(r, dp)))
 }
 
+/// Per-tick sums over `n` runs of the realized explosion damage X and the
+/// pop-timing-averaged estimate A (same expectation), their squares and the
+/// squared difference.
+pub struct ExplodePair {
+    pub x: f64,
+    pub xx: f64,
+    pub a: f64,
+    pub aa: f64,
+    pub dd: f64,
+}
+
+/// Sample covariance from sums.
+fn sample_cov(sxy: f64, sx: f64, sy: f64, n: f64) -> f64 {
+    (sxy - sx * sy / n) / (n - 1.0)
+}
+
+impl ExplodePair {
+    fn cov_xa(&self, n: f64) -> f64 {
+        sample_cov((self.xx + self.aa - self.dd) / 2.0, self.x, self.a, n)
+    }
+
+    /// Var(X), floored at 300 E[X] - E[X]^2 with E[X] estimated by A: X is
+    /// a multiple of 300 per run, so X^2 >= 300 X. Without the floor, a tick
+    /// where no run happened to explode would estimate Var(X) = 0 and pick
+    /// X = 0 over the informative A.
+    fn var_x(&self, n: f64) -> f64 {
+        let a = self.a / n;
+        sample_cov(self.xx, self.x, self.x, n).max(EXPLODE_TIER * a - a * a)
+    }
+
+    /// Coefficient of the control variate X - A (mean 0) minimizing the
+    /// variance of Y = X - beta (X - A): beta = 1 gives A, beta = 0 gives X.
+    /// Estimated from the same runs (bias O(1/n)).
+    pub fn beta(&self, n: i64) -> f64 {
+        if n < 2 {
+            return 1.0;
+        }
+        let n = n as f64;
+        let vx = self.var_x(n);
+        let va = sample_cov(self.aa, self.a, self.a, n);
+        let c = self.cov_xa(n);
+        let vd = vx + va - 2.0 * c;
+        if vd > 0.0 {
+            (vx - c) / vd
+        } else {
+            1.0
+        }
+    }
+
+    pub fn mean(&self, beta: f64, n: i64) -> f64 {
+        (self.x - beta * (self.x - self.a)) / n.max(1) as f64
+    }
+
+    /// Per-run sample variance of Y.
+    pub fn var(&self, beta: f64, n: i64) -> f64 {
+        if n < 2 {
+            return 0.0;
+        }
+        let n = n as f64;
+        let vx = self.var_x(n);
+        let va = sample_cov(self.aa, self.a, self.a, n);
+        let c = self.cov_xa(n);
+        (1.0 - beta).powi(2) * vx + beta * beta * va + 2.0 * beta * (1.0 - beta) * c
+    }
+
+    pub fn se(&self, beta: f64, n: i64) -> f64 {
+        (self.var(beta, n).max(0.0) / n.max(1) as f64).sqrt()
+    }
+
+    /// SE of Y + H (H: hp loss, sum `h`, squares `hh`), given the sums of
+    /// (X + H)^2 and (A + H)^2.
+    pub fn total_se(&self, beta: f64, h: f64, hh: f64, xh2: f64, ah2: f64, n: i64) -> f64 {
+        if n < 2 {
+            return 0.0;
+        }
+        let nf = n as f64;
+        let vh = sample_cov(hh, h, h, nf);
+        let cxh = sample_cov((xh2 - self.xx - hh) / 2.0, self.x, h, nf);
+        let cah = sample_cov((ah2 - self.aa - hh) / 2.0, self.a, h, nf);
+        let v = self.var(beta, n) + vh + 2.0 * ((1.0 - beta) * cxh + beta * cah);
+        (v.max(0.0) / nf).sqrt()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +330,48 @@ mod tests {
         );
         // Both observed: keep mean±se.
         assert_eq!(total_loss_bound(33.9, 2.3, 0.3, 0.3, 1000), None);
+    }
+
+    fn pair(runs: &[(f64, f64)]) -> ExplodePair {
+        let mut p = ExplodePair {
+            x: 0.0,
+            xx: 0.0,
+            a: 0.0,
+            aa: 0.0,
+            dd: 0.0,
+        };
+        for &(x, a) in runs {
+            p.x += x;
+            p.xx += x * x;
+            p.a += a;
+            p.aa += a * a;
+            p.dd += (x - a) * (x - a);
+        }
+        p
+    }
+
+    #[test]
+    fn explode_control_variate() {
+        // X constant, A noisy: Y should be X with zero variance.
+        let p = pair(&[(300.0, 100.0), (300.0, 500.0), (300.0, 250.0), (300.0, 350.0)]);
+        let b = p.beta(4);
+        assert!(b.abs() < 1e-12, "{b}");
+        assert!((p.mean(b, 4) - 300.0).abs() < 1e-9);
+        assert!(p.se(b, 4) < 1e-9);
+        // A constant, X noisy: Y should be A.
+        let p = pair(&[(0.0, 30.0), (300.0, 30.0), (0.0, 30.0), (0.0, 30.0)]);
+        let b = p.beta(4);
+        assert!((b - 1.0).abs() < 1e-12, "{b}");
+        assert!((p.mean(b, 4) - 30.0).abs() < 1e-9);
+        // No run exploded, A small but positive: keep A, not X = 0.
+        let p = pair(&[(0.0, 0.0), (0.0, 0.3), (0.0, 0.0), (0.0, 0.1)]);
+        let b = p.beta(4);
+        assert!(b > 0.99, "{b}");
+        assert!((p.mean(b, 4) - 0.1).abs() < 1e-3);
+        // The optimum is never worse than either input.
+        let p = pair(&[(0.0, 10.0), (300.0, 200.0), (300.0, 120.0), (0.0, 60.0), (600.0, 400.0)]);
+        let b = p.beta(5);
+        assert!(p.var(b, 5) <= p.var(0.0, 5) + 1e-9);
+        assert!(p.var(b, 5) <= p.var(1.0, 5) + 1e-9);
     }
 }
