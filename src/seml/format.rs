@@ -100,9 +100,7 @@ pub fn pos(v: &Value, p: &Params, compact: bool) {
     outln!(
         "seml pos mode={} repeat={}{}",
         if time_mode { "time" } else { "pos" },
-        p.repeat
-            .map(|r| r.to_string())
-            .unwrap_or_else(|| "default".into()),
+        i(v, "repeat"),
         rows,
     );
     if time_mode {
@@ -273,7 +271,8 @@ pub fn smash(v: &Value, p: &Params, compact: bool) {
         })
         .collect();
     outln!(
-        "seml smash protect={}",
+        "seml smash repeat={} protect={}",
+        i(v, "repeat"),
         if prot_str.is_empty() {
             "—".into()
         } else {
@@ -443,7 +442,7 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     });
     let total_rows = refresh_total_map(v.get("total"));
 
-    outln!("seml refresh scene={}", scene);
+    outln!("seml refresh repeat={} scene={}", i(v, "repeat"), scene);
 
     // Per-wave column header (w1, w6, …) plus the 总计 (total) column.
     let mut head = format!("  {:<16}", "");
@@ -609,7 +608,12 @@ pub fn pogo(v: &Value, _p: &Params, compact: bool) {
     let wave_len = i(v, "waveLength");
     let ticks = arr(v, "ticks");
 
-    outln!("seml pogo start_tick={} wave_length={}", start, wave_len);
+    outln!(
+        "seml pogo repeat={} start_tick={} wave_length={}",
+        i(v, "repeat"),
+        start,
+        wave_len
+    );
     outln!(
         "  {:<8} {:<14} {:<14} {:<14}",
         "tick",
