@@ -112,13 +112,13 @@ min_col_should_be_smaller_than_max_col:
   en: "should satisfy min hit col ≤ max hit col"
   zh: "应满足炮落点列最小值≤最大值"
 
-# ── parse_cob_col ──────────────────────────────────────────────────────
+# ── parse_cob_cols ─────────────────────────────────────────────────────
 cob_col_should_be_integer:
   en: "cob tail col should be integer"
   zh: "炮尾所在列应为整数"
 cob_col_should_be_in_range:
-  en: "should satisfy 1 ≤ cob tail col ≤ 8"
-  zh: "应满足1≤炮尾所在列≤8"
+  en: "should satisfy 0 ≤ cob tail col ≤ 8 (0 = every tail col)"
+  zh: "应满足0≤炮尾所在列≤8（0 表示所有炮尾列）"
 
 # ── parse_doom_row / doom_col ──────────────────────────────────────────
 doom_row_should_be_integer:

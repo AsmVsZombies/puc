@@ -233,3 +233,37 @@ fn exact_garg_x_and_random() {
     assert_has("pe; delay 4 5.0 > 5 780,854 u", &["intercept=215~253"]);
     assert_has("de; delay 1 5.0 > 1,2 820,854 u", &["intercept=251~266"]);
 }
+
+// Tail column 0 = every tail column: one line per tail column, consecutive identical results merged
+// into `cob_col=A~B`. Each expanded line must equal the single-tail-column output.
+#[test]
+fn every_cob_col() {
+    for template in [
+        "re; delay 1 7 {} > 1,2 700,800 u",
+        "re; delay2 6 {}",
+        "re; hit {}",
+        "re; nohit {} 100",
+        "re; max 1 2,4 {} > 1,2 700,800 u",
+    ] {
+        let all = run(&template.replace("{}", "0"));
+        assert!(all.ok, "{template}: {}", all.stderr);
+        let mut expanded = Vec::new();
+        for line in all.stdout.lines() {
+            let tok = line
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix("cob_col="))
+                .unwrap_or_else(|| panic!("{template}: no cob_col in `{line}`"));
+            let (a, b) = tok.split_once('~').unwrap_or((tok, tok));
+            for c in a.parse::<i32>().unwrap()..=b.parse::<i32>().unwrap() {
+                expanded.push(line.replacen(&format!("cob_col={tok}"), &format!("cob_col={c}"), 1));
+            }
+        }
+        let singles: Vec<String> = (1..=8)
+            .map(|c| last_line(&template.replace("{}", &c.to_string())))
+            .collect();
+        assert_eq!(expanded, singles, "{template}");
+        assert!(all.stdout.lines().count() < 8, "{template}: nothing merged");
+    }
+    assert!(!run("re; delay 3.5 9").ok);
+    assert!(!run("pe; delay 3.5 0").ok);
+}

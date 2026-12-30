@@ -227,8 +227,9 @@ impl Parser {
                         return ParseResult::Unmatched;
                     }
                 };
-                let (cob_and_garg_rows, min_max_garg_x, ice_flag, garg_rows_explicit): (
-                    Vec<(game::Cob, Vec<i32>)>,
+                // One variant per cob tail column (several when the tail column is 0).
+                let (variants, min_max_garg_x, ice_flag, garg_rows_explicit): (
+                    Vec<Vec<(game::Cob, Vec<i32>)>>,
                     _,
                     _,
                     Option<Vec<i32>>,
@@ -271,7 +272,7 @@ impl Parser {
                                     col: hit_col,
                                 };
                                 (
-                                    vec![(cob.clone(), garg_rows.clone())],
+                                    vec![vec![(cob, garg_rows.clone())]],
                                     min_max_garg_x.unwrap_or(self.min_max_garg_x),
                                     ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                     Some(garg_rows),
@@ -288,7 +289,8 @@ impl Parser {
                                     return ParseResult::Err;
                                 };
                                 (
-                                    self.scene
+                                    vec![self
+                                        .scene
                                         .hit_row_and_garg_rows_of_delay_mode(&delay_mode.unwrap_or(
                                             self.scene.default_delay_mode(hit_col, None),
                                         ))
@@ -302,7 +304,7 @@ impl Parser {
                                                 garg_rows.clone(),
                                             )
                                         })
-                                        .collect(),
+                                        .collect()],
                                     self.min_max_garg_x,
                                     self.ice_and_cob_times.is_iced(),
                                     None,
@@ -330,14 +332,14 @@ impl Parser {
                             [hit_row, hit_col, cob_col, ">", garg_pos_args @ ..]
                                 if *command == "delay" =>
                             {
-                                let (Ok(hit_row), Ok(hit_col), Ok(cob_col)) = (
+                                let (Ok(hit_row), Ok(hit_col), Ok(cob_cols)) = (
                                     Parser::parse_hit_row(
                                         hit_row,
                                         &self.scene.all_rows(),
                                         &mut self.eval_context,
                                     ),
                                     Parser::parse_hit_col(hit_col, &mut self.eval_context),
-                                    Parser::parse_cob_col(cob_col, &mut self.eval_context),
+                                    Parser::parse_cob_cols(cob_col, &mut self.eval_context),
                                 ) else {
                                     return ParseResult::Err;
                                 };
@@ -353,13 +355,18 @@ impl Parser {
                                 else {
                                     return ParseResult::Err;
                                 };
-                                let cob = game::Cob::Roof {
-                                    row: hit_row,
-                                    col: hit_col,
-                                    cob_col,
-                                };
                                 (
-                                    vec![(cob.clone(), garg_rows.clone())],
+                                    cob_cols
+                                        .iter()
+                                        .map(|&cob_col| {
+                                            let cob = game::Cob::Roof {
+                                                row: hit_row,
+                                                col: hit_col,
+                                                cob_col,
+                                            };
+                                            vec![(cob, garg_rows.clone())]
+                                        })
+                                        .collect(),
                                     min_max_garg_x.unwrap_or(self.min_max_garg_x),
                                     ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                     Some(garg_rows),
@@ -374,27 +381,36 @@ impl Parser {
                                 return ParseResult::Err;
                             }
                             [hit_col, cob_col] => {
-                                let (Ok(hit_col), Ok(cob_col)) = (
+                                let (Ok(hit_col), Ok(cob_cols)) = (
                                     Parser::parse_hit_col(hit_col, &mut self.eval_context),
-                                    Parser::parse_cob_col(cob_col, &mut self.eval_context),
+                                    Parser::parse_cob_cols(cob_col, &mut self.eval_context),
                                 ) else {
                                     return ParseResult::Err;
                                 };
                                 (
-                                    self.scene
-                                        .hit_row_and_garg_rows_of_delay_mode(&delay_mode.unwrap_or(
-                                            self.scene.default_delay_mode(hit_col, Some(cob_col)),
-                                        ))
+                                    cob_cols
                                         .iter()
-                                        .map(|(hit_row, garg_rows)| {
-                                            (
-                                                game::Cob::Roof {
-                                                    row: *hit_row,
-                                                    col: hit_col,
-                                                    cob_col,
-                                                },
-                                                garg_rows.clone(),
-                                            )
+                                        .map(|&cob_col| {
+                                            self.scene
+                                                .hit_row_and_garg_rows_of_delay_mode(
+                                                    delay_mode.as_ref().unwrap_or(
+                                                        &self
+                                                            .scene
+                                                            .default_delay_mode(hit_col, Some(cob_col)),
+                                                    ),
+                                                )
+                                                .iter()
+                                                .map(|(hit_row, garg_rows)| {
+                                                    (
+                                                        game::Cob::Roof {
+                                                            row: *hit_row,
+                                                            col: hit_col,
+                                                            cob_col,
+                                                        },
+                                                        garg_rows.clone(),
+                                                    )
+                                                })
+                                                .collect()
                                         })
                                         .collect(),
                                     self.min_max_garg_x,
@@ -408,8 +424,11 @@ impl Parser {
                             }
                         }
                     };
-                let mut all_garg_rows = cob_and_garg_rows
+                // Imp landing (eat/iceable) does not depend on the garg row, so one batch over the
+                // union of rows serves every variant.
+                let mut all_garg_rows = variants
                     .iter()
+                    .flatten()
                     .flat_map(|(_, rows)| rows.iter().copied())
                     .collect::<Vec<i32>>();
                 all_garg_rows.sort();
@@ -417,36 +436,47 @@ impl Parser {
                 let Ok(batch) = imp_batch(&self.scene, &all_garg_rows, min_max_garg_x) else {
                     return ParseResult::Err;
                 };
-                let explode_and_garg_rows: Vec<(game::Explode, &Vec<i32>)> = cob_and_garg_rows
-                    .iter()
-                    .map(|(cob, garg_rows)| (game::Explode::of_cob(cob, &self.scene), garg_rows))
-                    .collect();
-                let (eat, intercept) = game::judge(&batch, &explode_and_garg_rows, ice_flag);
-                let display_garg_rows = match garg_rows_explicit {
-                    Some(rows) => rows,
-                    None => {
-                        let mut seen = Vec::new();
-                        for (_, rows) in &cob_and_garg_rows {
-                            for r in rows {
-                                if !seen.contains(r) {
-                                    seen.push(*r);
-                                }
-                            }
-                        }
-                        seen
-                    }
+                let modified = if min_max_garg_x != self.min_max_garg_x {
+                    Some(min_max_garg_x)
+                } else {
+                    None
                 };
-                printer::print_delay_result(
-                    &cob_and_garg_rows,
-                    &display_garg_rows,
-                    &eat,
-                    &intercept,
-                    if min_max_garg_x != self.min_max_garg_x {
-                        Some(min_max_garg_x)
-                    } else {
-                        None
-                    },
-                );
+                let lines: Vec<String> = variants
+                    .iter()
+                    .map(|cob_and_garg_rows| {
+                        let explode_and_garg_rows: Vec<(game::Explode, &Vec<i32>)> =
+                            cob_and_garg_rows
+                                .iter()
+                                .map(|(cob, garg_rows)| {
+                                    (game::Explode::of_cob(cob, &self.scene), garg_rows)
+                                })
+                                .collect();
+                        let (eat, intercept) =
+                            game::judge(&batch, &explode_and_garg_rows, ice_flag);
+                        let display_garg_rows = match &garg_rows_explicit {
+                            Some(rows) => rows.clone(),
+                            None => {
+                                let mut seen = Vec::new();
+                                for (_, rows) in cob_and_garg_rows {
+                                    for r in rows {
+                                        if !seen.contains(r) {
+                                            seen.push(*r);
+                                        }
+                                    }
+                                }
+                                seen
+                            }
+                        };
+                        printer::format_delay_result(
+                            cob_and_garg_rows,
+                            &display_garg_rows,
+                            &eat,
+                            &intercept,
+                            modified,
+                        )
+                    })
+                    .collect();
+                printer::print_cob_col_lines(&lines);
                 ParseResult::Ok
             }
             _ => ParseResult::Unmatched,
@@ -541,9 +571,9 @@ impl Parser {
     pub fn parse_hit_or_nohit(&mut self, input: &str) -> ParseResult {
         match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
             ["hit", extra_args @ ..] | ["nohit", extra_args @ ..] => {
-                let (min_max_garg_x, cob_col) = if !self.scene.is_roof() {
+                let (min_max_garg_x, cob_cols): (_, Vec<Option<i32>>) = if !self.scene.is_roof() {
                     match extra_args {
-                        [] => (self.min_max_garg_x, None),
+                        [] => (self.min_max_garg_x, vec![None]),
                         [delay_time] => {
                             let Ok(delay_time) =
                                 Parser::parse_delay_time(delay_time, &mut self.eval_context)
@@ -569,7 +599,7 @@ impl Parser {
                                                 &ice_and_cob_times,
                                                 (min_garg_x, max_garg_x),
                                             );
-                                            ((min_garg_x, max_garg_x), None)
+                                            ((min_garg_x, max_garg_x), vec![None])
                                         }
                                     }
                                 }
@@ -587,17 +617,17 @@ impl Parser {
                             return ParseResult::Err;
                         }
                         [cob_col] => {
-                            let Ok(cob_col) =
-                                Parser::parse_cob_col(cob_col, &mut self.eval_context)
+                            let Ok(cob_cols) =
+                                Parser::parse_cob_cols(cob_col, &mut self.eval_context)
                             else {
                                 return ParseResult::Err;
                             };
-                            (self.min_max_garg_x, Some(cob_col))
+                            (self.min_max_garg_x, cob_cols.into_iter().map(Some).collect())
                         }
                         [cob_col, delay_time] => {
-                            let (Ok(delay_time), Ok(cob_col)) = (
+                            let (Ok(delay_time), Ok(cob_cols)) = (
                                 Parser::parse_delay_time(delay_time, &mut self.eval_context),
-                                Parser::parse_cob_col(cob_col, &mut self.eval_context),
+                                Parser::parse_cob_cols(cob_col, &mut self.eval_context),
                             ) else {
                                 return ParseResult::Err;
                             };
@@ -620,7 +650,10 @@ impl Parser {
                                                 &ice_and_cob_times,
                                                 (min_garg_x, max_garg_x),
                                             );
-                                            ((min_garg_x, max_garg_x), Some(cob_col))
+                                            (
+                                                (min_garg_x, max_garg_x),
+                                                cob_cols.into_iter().map(Some).collect(),
+                                            )
                                         }
                                     }
                                 }
@@ -632,11 +665,25 @@ impl Parser {
                         }
                     }
                 };
-                if input.starts_with("hit") {
-                    printer::print_hit_landing_x(&self.scene, min_max_garg_x.1 as i32, cob_col)
-                } else if input.starts_with("nohit") {
-                    printer::print_nohit_landing_x(&self.scene, min_max_garg_x.0 as i32, cob_col);
-                };
+                let lines: Vec<String> = cob_cols
+                    .into_iter()
+                    .map(|cob_col| {
+                        if input.starts_with("hit") {
+                            printer::format_hit_landing_x(
+                                &self.scene,
+                                min_max_garg_x.1 as i32,
+                                cob_col,
+                            )
+                        } else {
+                            printer::format_nohit_landing_x(
+                                &self.scene,
+                                min_max_garg_x.0 as i32,
+                                cob_col,
+                            )
+                        }
+                    })
+                    .collect();
+                printer::print_cob_col_lines(&lines);
                 ParseResult::Ok
             }
             _ => ParseResult::Unmatched,
@@ -646,7 +693,14 @@ impl Parser {
     pub fn parse_find_max_delay(&mut self, input: &str) -> ParseResult {
         match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
             ["max", extra_args @ ..] => {
-                let (cob_list, garg_rows, min_max_garg_x, ice_flag, hit_row, cob_col_opt) =
+                // One cob list per cob tail column (several when the tail column is 0).
+                let (cob_lists, garg_rows, min_max_garg_x, ice_flag, hit_row): (
+                    Vec<(Option<i32>, Vec<game::Cob>)>,
+                    _,
+                    _,
+                    _,
+                    _,
+                ) =
                     if !self.scene.is_roof() {
                         match extra_args {
                             [] | [">", ..] => {
@@ -684,18 +738,20 @@ impl Parser {
                                     return ParseResult::Err;
                                 };
                                 (
-                                    ((min_hit_col * 80.).round() as i32
-                                        ..=(max_hit_col * 80.).round() as i32)
-                                        .map(|v| game::Cob::Ground {
-                                            row: hit_row,
-                                            col: v as f32 / 80.,
-                                        })
-                                        .collect::<Vec<game::Cob>>(),
+                                    vec![(
+                                        None,
+                                        ((min_hit_col * 80.).round() as i32
+                                            ..=(max_hit_col * 80.).round() as i32)
+                                            .map(|v| game::Cob::Ground {
+                                                row: hit_row,
+                                                col: v as f32 / 80.,
+                                            })
+                                            .collect::<Vec<game::Cob>>(),
+                                    )],
                                     garg_rows,
                                     min_max_garg_x.unwrap_or(self.min_max_garg_x),
                                     ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                     hit_row,
-                                    None,
                                 )
                             }
                             _ => {
@@ -718,7 +774,7 @@ impl Parser {
                                 return ParseResult::Err;
                             }
                             [hit_row, min_max_hit_col, cob_col, ">", garg_pos_args @ ..] => {
-                                let (Ok(hit_row), Ok((min_hit_col, max_hit_col)), Ok(cob_col)) = (
+                                let (Ok(hit_row), Ok((min_hit_col, max_hit_col)), Ok(cob_cols)) = (
                                     Parser::parse_hit_row(
                                         hit_row,
                                         &self.scene.all_rows(),
@@ -728,7 +784,7 @@ impl Parser {
                                         min_max_hit_col,
                                         &mut self.eval_context,
                                     ),
-                                    Parser::parse_cob_col(cob_col, &mut self.eval_context),
+                                    Parser::parse_cob_cols(cob_col, &mut self.eval_context),
                                 ) else {
                                     return ParseResult::Err;
                                 };
@@ -745,19 +801,26 @@ impl Parser {
                                     return ParseResult::Err;
                                 };
                                 (
-                                    ((min_hit_col * 80.).round() as i32
-                                        ..=(max_hit_col * 80.).round() as i32)
-                                        .map(|v| game::Cob::Roof {
-                                            row: hit_row,
-                                            col: v as f32 / 80.,
-                                            cob_col,
+                                    cob_cols
+                                        .iter()
+                                        .map(|&cob_col| {
+                                            (
+                                                Some(cob_col),
+                                                ((min_hit_col * 80.).round() as i32
+                                                    ..=(max_hit_col * 80.).round() as i32)
+                                                    .map(|v| game::Cob::Roof {
+                                                        row: hit_row,
+                                                        col: v as f32 / 80.,
+                                                        cob_col,
+                                                    })
+                                                    .collect::<Vec<game::Cob>>(),
+                                            )
                                         })
-                                        .collect::<Vec<game::Cob>>(),
+                                        .collect(),
                                     garg_rows,
                                     min_max_garg_x.unwrap_or(self.min_max_garg_x),
                                     ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                     hit_row,
-                                    Some(cob_col),
                                 )
                             }
                             _ => {
@@ -766,79 +829,80 @@ impl Parser {
                             }
                         }
                     };
-                if cob_list.is_empty() {
+                if cob_lists.iter().any(|(_, list)| list.is_empty()) {
                     return ParseResult::Err;
                 }
                 let Ok(batch) = imp_batch(&self.scene, &garg_rows, min_max_garg_x) else {
                     return ParseResult::Err;
                 };
-                let col_range = (cob_list[0].col(), cob_list.last().unwrap().col());
-                let mut max_delay: Option<i32> = None;
-                let mut cob_cols: Vec<f32> = vec![];
-                let mut eat = game::Eat::Empty;
-                let mut intercept = game::Intercept::Empty;
-                let batch_eat = batch.eat(ice_flag);
-                for cob in &cob_list {
-                    let new_eat = batch_eat;
-                    let new_intercept = batch.intercept(
-                        &game::Explode::of_cob(cob, &self.scene),
-                        &garg_rows,
-                        ice_flag,
-                    );
-                    let new_max = game::safe_ticks(&new_eat, &new_intercept)
-                        .and_then(|safe| safe.last_tick());
-                    match (max_delay, new_max) {
-                        (_, None) => {}
-                        (None, Some(new_max)) => {
-                            max_delay = Some(new_max);
-                            cob_cols = vec![cob.col()];
-                            eat = new_eat;
-                            intercept = new_intercept;
-                        }
-                        (Some(prev_max), Some(new_max)) => match new_max.cmp(&prev_max) {
-                            std::cmp::Ordering::Greater => {
-                                max_delay = Some(new_max);
-                                cob_cols = vec![cob.col()];
-                                eat = new_eat;
-                                intercept = new_intercept;
-                            }
-                            std::cmp::Ordering::Equal => {
-                                cob_cols.push(cob.col());
-                            }
-                            std::cmp::Ordering::Less => {}
-                        },
-                    };
-                }
                 let modified = if min_max_garg_x != self.min_max_garg_x {
                     Some(min_max_garg_x)
                 } else {
                     None
                 };
-                match cob_cols.as_mut_slice() {
-                    [] => {
-                        printer::print_max_no_harmless(
+                let batch_eat = batch.eat(ice_flag);
+                let mut lines = Vec::new();
+                for (cob_col_opt, cob_list) in &cob_lists {
+                    let col_range = (cob_list[0].col(), cob_list.last().unwrap().col());
+                    let mut max_delay: Option<i32> = None;
+                    let mut cob_cols: Vec<f32> = vec![];
+                    let mut eat = game::Eat::Empty;
+                    let mut intercept = game::Intercept::Empty;
+                    for cob in cob_list {
+                        let new_eat = batch_eat;
+                        let new_intercept = batch.intercept(
+                            &game::Explode::of_cob(cob, &self.scene),
+                            &garg_rows,
+                            ice_flag,
+                        );
+                        let new_max = game::safe_ticks(&new_eat, &new_intercept)
+                            .and_then(|safe| safe.last_tick());
+                        match (max_delay, new_max) {
+                            (_, None) => {}
+                            (None, Some(new_max)) => {
+                                max_delay = Some(new_max);
+                                cob_cols = vec![cob.col()];
+                                eat = new_eat;
+                                intercept = new_intercept;
+                            }
+                            (Some(prev_max), Some(new_max)) => match new_max.cmp(&prev_max) {
+                                std::cmp::Ordering::Greater => {
+                                    max_delay = Some(new_max);
+                                    cob_cols = vec![cob.col()];
+                                    eat = new_eat;
+                                    intercept = new_intercept;
+                                }
+                                std::cmp::Ordering::Equal => {
+                                    cob_cols.push(cob.col());
+                                }
+                                std::cmp::Ordering::Less => {}
+                            },
+                        };
+                    }
+                    lines.push(match cob_cols.as_mut_slice() {
+                        [] => printer::format_max_no_harmless(
                             hit_row,
                             col_range,
-                            cob_col_opt,
+                            *cob_col_opt,
                             &garg_rows,
                             modified,
-                        );
-                    }
-                    cob_cols => {
-                        cob_cols.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        printer::print_max_result(
-                            hit_row,
-                            col_range,
-                            cob_col_opt,
-                            &garg_rows,
-                            cob_cols,
-                            &eat,
-                            &intercept,
-                            modified,
-                        );
-                    }
-                };
-                ParseResult::Ok
+                        ),
+                        cob_cols => {
+                            cob_cols.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                            printer::format_max_result(
+                                hit_row,
+                                col_range,
+                                *cob_col_opt,
+                                &garg_rows,
+                                cob_cols,
+                                &eat,
+                                &intercept,
+                                modified,
+                            )
+                        }
+                    });
+                }
+                printer::print_cob_col_lines(&lines);                ParseResult::Ok
             }
             _ => ParseResult::Unmatched,
         }
@@ -1166,7 +1230,8 @@ impl Parser {
         }
     }
 
-    fn parse_cob_col(cob_col: &&str, ctx: &mut HashMapContext) -> Result<i32, ()> {
+    /// Cob tail columns: 1..=8 as given, or all of them for 0.
+    fn parse_cob_cols(cob_col: &&str, ctx: &mut HashMapContext) -> Result<Vec<i32>, ()> {
         match eval_as_i32(cob_col, ctx) {
             Err(EvalError::Eval(e)) => {
                 printer::print_error(&e);
@@ -1176,6 +1241,7 @@ impl Parser {
                 printer::print_error_with_input(&t!("cob_col_should_be_integer"), &v);
                 Err(())
             }
+            Ok(0) => Ok((1..=8).collect()),
             Ok(cob_col) if !((1..=8).contains(&cob_col)) => {
                 printer::print_error_with_input(
                     &t!("cob_col_should_be_in_range"),
@@ -1183,7 +1249,7 @@ impl Parser {
                 );
                 Err(())
             }
-            Ok(cob_col) => Ok(cob_col),
+            Ok(cob_col) => Ok(vec![cob_col]),
         }
     }
 
