@@ -39,6 +39,18 @@ fn explosion(
     let hit_rows: Vec<i32> = ((row - span).max(1)..=(row + span).min(maxrow)).collect();
 
     let (x, y) = match (kind, scene) {
+        (ExplodeKind::Doom, SceneArg::Re) => {
+            // The doom is a planted shroom, so its column is a grid column; the roof slope
+            // makes its center depend on that column. Same formula as Explode::of_doom
+            // in game.rs.
+            if col.fract() != 0.0 || !(1.0..=9.0).contains(&col) {
+                return Err(t!("time_bad_roof_doom_col").to_string());
+            }
+            (
+                round_x(col),
+                110.0 + (row as f64 - 1.0) * row_height + 20.0 * (6.0 - col).max(0.0),
+            )
+        }
         (ExplodeKind::Doom, _) => (round_x(col), 120.0 + (row as f64 - 1.0) * row_height),
         (ExplodeKind::Cob, SceneArg::De) | (ExplodeKind::Cob, SceneArg::Pe) => {
             (cob_x(col), 120.0 + (row as f64 - 1.0) * row_height)

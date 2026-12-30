@@ -114,6 +114,36 @@ fn coord_back_doom_matches() {
 }
 
 #[test]
+fn time_roof_doom_follows_roof_slope() {
+    // center y = 110 + 85*(row-1) + 20*max(0, 6-col)
+    let o = run(&["time", "re", "doom", "3", "3", "--zombies", "regular"]);
+    assert!(o.contains("cx=240 cy=340"), "{o}");
+    let o = run(&["time", "re", "doom", "2", "6", "--zombies", "regular"]);
+    assert!(o.contains("cx=480 cy=195"), "{o}");
+    let o = run(&["time", "re", "doom", "1", "9", "--zombies", "regular"]);
+    assert!(o.contains("cx=720 cy=110"), "{o}");
+}
+
+#[test]
+fn coord_roof_doom_lists_integer_columns() {
+    let o = run(&[
+        "coord",
+        "685",
+        "--scene",
+        "re",
+        "--kind",
+        "doom",
+        "--zombies",
+        "regular",
+    ]);
+    // regular 656~747: 收上3 only reaches col 9, 收上2 8~9, 收本 7~9
+    assert!(o.contains("656~747"), "{o}");
+    assert!(o.contains("9~9"), "{o}");
+    assert!(o.contains("8~9"), "{o}");
+    assert!(o.contains("7~9"), "{o}");
+}
+
+#[test]
 fn time_back_matches_sheet() {
     let o = run(&[
         "time",

@@ -217,6 +217,9 @@ time_bad_roof_tail:
 time_bad_col:
   en: "invalid landing column"
   zh: "落点列无效"
+time_bad_roof_doom_col:
+  en: "roof doom column must be an integer 1~9"
+  zh: "屋顶核武所在列应为 1~9 的整数"
 time_hdr_zombie:
   en: "zombie"
   zh: "僵尸"

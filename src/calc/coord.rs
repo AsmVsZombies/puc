@@ -14,6 +14,16 @@ struct SceneGeom {
     explode_center: f64, // 爆炸y (back/roof) or 爆炸x-as-y (front)
     same_y: f64,         // 与爆心同行的僵尸 y
     spacing: f64,
+    // Roof doom only: the center depends on the planted grid column, so `explode_center`
+    // is unused and the landing columns are evaluated per integer column.
+    roof_doom: bool,
+}
+
+// Roof doom center y in the same frame as `same_y` (= 125). The plant center is
+// 110 + 85*(row-1) + 20*max(0, 6-col) and `same_y` is zombie row y 40 + 85*(row-1), so
+// the offset is 70 + 20*max(0, 6-col); same formula as Explode::of_doom in game.rs.
+fn roof_doom_center(same_y: f64, col: i32) -> f64 {
+    same_y + 70.0 + 20.0 * (6 - col).max(0) as f64
 }
 
 fn scene_geom(
@@ -28,17 +38,20 @@ fn scene_geom(
             explode_center: 205.0,
             same_y: 135.0,
             spacing: 85.0,
+            roof_doom: false,
         },
         SceneArg::De => SceneGeom {
             explode_center: 220.0,
             same_y: 150.0,
             spacing: 100.0,
+            roof_doom: false,
         },
         SceneArg::Re => {
-            // Doom's roof height is tail-independent (same_y + 80 = 205); cob's depends on
-            // where its tail lands, so only cob needs --roof-tail.
+            // Doom's roof height is tail-independent but follows the roof slope with its
+            // own column (see roof_doom_center); cob's depends on where its tail lands, so
+            // only cob needs --roof-tail.
             let explode_center = match kind {
-                ExplodeKind::Doom => 205.0,
+                ExplodeKind::Doom => 0.0,
                 ExplodeKind::Cob => {
                     let tail = roof_tail.ok_or_else(|| t!("coord_need_roof_tail").to_string())?;
                     if !(1..=8).contains(&tail) {
@@ -51,6 +64,7 @@ fn scene_geom(
                 explode_center,
                 same_y: 125.0,
                 spacing: 85.0,
+                roof_doom: kind == ExplodeKind::Doom,
             }
         }
     })
@@ -73,6 +87,25 @@ fn rel_label(rel_off: i32, span: i32) -> String {
     } else {
         format!("{}{}", t!("coord_hdr_below"), rel_off)
     }
+}
+
+// Ascending integer columns as inclusive runs, e.g. [3,4,7,8,9] -> "3~4,7~9".
+fn fmt_int_runs(cols: &[i32]) -> String {
+    if cols.is_empty() {
+        return "—".to_string();
+    }
+    let mut runs: Vec<String> = Vec::new();
+    let mut start = cols[0];
+    let mut prev = start;
+    for &c in &cols[1..] {
+        if c != prev + 1 {
+            runs.push(format!("{start}~{prev}"));
+            start = c;
+        }
+        prev = c;
+    }
+    runs.push(format!("{start}~{prev}"));
+    runs.join(",")
 }
 
 fn clamp01_10(x: f64) -> f64 {
@@ -186,38 +219,56 @@ pub fn run(
         let min_coord = median(lo, hi, min_x); // B36: right-bound coordinate
         let max_coord = median(lo, hi, max_x); // B37: left-bound coordinate
 
-        // landing-column range for each row-relation.
-        let mut cols: Vec<Option<(f64, f64)>> = vec![None; rel_offs.len()];
-        for (&rel_off, cell) in rel_offs.iter().zip(cols.iter_mut()) {
+        // horizontal reach of the explosion at height `center` on the given row relation.
+        let reach_at = |rel_off: i32, center: f64| -> Option<f64> {
             let zombie_y = geom.same_y + rel_off as f64 * geom.spacing + zombie_y_shift(v.key);
             let equiv_y = zombie_y - v.h as f64 + pogo_dy(v.key, rel_off);
             let def_top = equiv_y + v.def_y.0 as f64;
             let def_bot = equiv_y + v.def_y.1 as f64;
-            let ydist = (def_top - geom.explode_center)
-                .max(geom.explode_center - def_bot)
-                .max(0.0);
-            if ydist > radius {
-                continue; // no horizontal reach -> can't hit this row
+            let ydist = (def_top - center).max(center - def_bot).max(0.0);
+            // beyond the radius there is no horizontal reach -> can't hit this row
+            (ydist <= radius).then(|| (radius * radius - ydist * ydist).sqrt().trunc())
+        };
+
+        // landing-column range for each row-relation.
+        let mut cells: Vec<String> = Vec::with_capacity(rel_offs.len());
+        for &rel_off in &rel_offs {
+            if geom.roof_doom {
+                // The doom's y changes with its grid column, so the window is not a single
+                // interval in x: test each plantable integer column at its own height.
+                let hit: Vec<i32> = (1..=9)
+                    .filter(|&c| {
+                        let Some(reach) = reach_at(rel_off, roof_doom_center(geom.same_y, c))
+                        else {
+                            return false;
+                        };
+                        let x = (c * 80) as f64;
+                        max_coord + v.def_x.0 as f64 - reach <= x
+                            && x <= min_coord + v.def_x.1 as f64 + reach
+                    })
+                    .collect();
+                cells.push(fmt_int_runs(&hit));
+                continue;
             }
-            let reach = (radius * radius - ydist * ydist).sqrt().trunc();
-            let left = clamp01_10((max_coord + v.def_x.0 as f64 - reach + offset) / 80.0);
-            let right = clamp01_10((min_coord + v.def_x.1 as f64 + reach + offset) / 80.0);
-            *cell = Some((left, right));
+            cells.push(match reach_at(rel_off, geom.explode_center) {
+                None => "—".to_string(),
+                Some(reach) => {
+                    let left = clamp01_10((max_coord + v.def_x.0 as f64 - reach + offset) / 80.0);
+                    let right =
+                        clamp01_10((min_coord + v.def_x.1 as f64 + reach + offset) / 80.0);
+                    fmt_range(left, right)
+                }
+            });
         }
 
-        let fmt_rel = |c: Option<(f64, f64)>| match c {
-            Some((l, r)) => fmt_range(l, r),
-            None => "—".to_string(),
-        };
         out!(
             "  {:<16} {:<13} {:<4}",
             v.key,
             format!("{}~{}", fmt_col(min_x), fmt_col(max_x)),
             if full { "√" } else { "" },
         );
-        for (i, c) in cols.iter().enumerate() {
-            let s = fmt_rel(*c);
-            if i + 1 == cols.len() {
+        for (i, s) in cells.iter().enumerate() {
+            if i + 1 == cells.len() {
                 out!(" {}", s);
             } else {
                 out!(" {:<13}", s);
