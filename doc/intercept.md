@@ -101,8 +101,10 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 
 - `hit`：最小的落点 x，使得从它到巨人 x 之间的每个落点都炸到巨人；
 - `nohit`：从左往右第一个炸到巨人的落点 x 减 1；
-- 按巨人在炮的上一行（above）、本行（same）、下一行（below）分别计算，各炮行中取最不利的值。
-  后院 / 前院输出 `same_below`（本行与下一行）和 `three_rows` / `above`。
+- 按巨人在炮的上一行（above）、本行（same）、下一行（below）分别计算，每个炮行单独计算。
+  输出多数炮行共有的值；个别炮行不同时另列 `关系_row炮行=…`（如屋顶炮打第 1 行、爆心 y 截到 0 时的 `below_row1=…`）。
+  后院 / 前院输出 `same_below`（本行与下一行）和 `three_rows` / `above`；
+  `three_rows` 只统计上下都有行的炮行。
 
 ### `max`
 

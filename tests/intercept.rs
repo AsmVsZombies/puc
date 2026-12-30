@@ -144,6 +144,12 @@ fn roof_hit_nohit() {
             "below=442(col=5.525)",
         ],
     );
+    // Per cob row: a roof cob aimed at row 1 has its center y clamped to 0, so its below value
+    // differs (hit_truth model per row: 716 for row 1, 717 for rows 2-4).
+    assert_has(
+        "re; hit 1",
+        &["garg_x=801", "below=717(col=8.9625)", "below_row1=716(col=8.95)"],
+    );
     // Ground distances 125 (same/below) and 118 (PE above).
     assert_has(
         "pe; hit",

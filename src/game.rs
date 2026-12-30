@@ -385,9 +385,14 @@ fn cob_rows_for_rel(scene: &Scene, rel: RelRow) -> Vec<i32> {
         .collect()
 }
 
-/// Smallest landing pixel such that every landing pixel from it up to `garg_x` hits a garg at
-/// `garg_x` (truncated mX) in row `rel` to the cob row. Worst case over cob rows.
-pub fn hit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: RelRow) -> i32 {
+/// For each cob row with a garg at `rel` to it: the smallest landing pixel such that every
+/// landing pixel from it up to `garg_x` hits that garg (truncated mX).
+pub fn hit_landing_xs(
+    scene: &Scene,
+    cob_col: Option<i32>,
+    garg_x: i32,
+    rel: RelRow,
+) -> Vec<(i32, i32)> {
     cob_rows_for_rel(scene, rel)
         .into_iter()
         .map(|cob_row| {
@@ -401,15 +406,19 @@ pub fn hit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: RelR
             while x > lowest && hits(x - 1) {
                 x -= 1;
             }
-            x
+            (cob_row, x)
         })
-        .max()
-        .unwrap()
+        .collect()
 }
 
-/// Largest landing pixel such that no landing pixel from the far left up to it hits a garg at
-/// `garg_x` (truncated mX) in row `rel` to the cob row. Worst case over cob rows.
-pub fn nohit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: RelRow) -> i32 {
+/// For each cob row with a garg at `rel` to it: the largest landing pixel such that no landing
+/// pixel from the far left up to it hits that garg (truncated mX).
+pub fn nohit_landing_xs(
+    scene: &Scene,
+    cob_col: Option<i32>,
+    garg_x: i32,
+    rel: RelRow,
+) -> Vec<(i32, i32)> {
     cob_rows_for_rel(scene, rel)
         .into_iter()
         .map(|cob_row| {
@@ -419,12 +428,10 @@ pub fn nohit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: Re
             while x < cmp::max(garg_x, MAX_HIT_COL_PIXEL) && !hits(x) {
                 x += 1;
             }
-            x - 1
+            (cob_row, x - 1)
         })
-        .min()
-        .unwrap()
+        .collect()
 }
-
 #[derive(Debug)]
 #[cfg_attr(not(test), allow(dead_code))]
 enum ImpState {
@@ -1011,29 +1018,21 @@ mod tests {
 
     #[test]
     fn ground_hit_distances_match_known_values() {
-        // Ground hit distances 111 (DE above), 118 (PE above), 125 (same/below).
+        // Ground hit distances 111 (DE above), 118 (PE above), 125 (same/below), for every cob row.
+        let all = |v: Vec<(i32, i32)>, want: i32| v.iter().all(|&(_, x)| x == want);
         for garg_x in [450, 600, 700, 854] {
             for (scene, above) in [(Scene::DE, 111), (Scene::PE, 118)] {
-                assert_eq!(
-                    hit_landing_x(&scene, None, garg_x, RelRow::Above),
-                    garg_x - above
-                );
-                assert_eq!(
-                    hit_landing_x(&scene, None, garg_x, RelRow::Same),
-                    garg_x - 125
-                );
-                assert_eq!(
-                    hit_landing_x(&scene, None, garg_x, RelRow::Below),
-                    garg_x - 125
-                );
-                assert_eq!(
-                    nohit_landing_x(&scene, None, garg_x, RelRow::Above),
+                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Above), garg_x - above));
+                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Same), garg_x - 125));
+                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Below), garg_x - 125));
+                assert!(all(
+                    nohit_landing_xs(&scene, None, garg_x, RelRow::Above),
                     garg_x - above - 1
-                );
-                assert_eq!(
-                    nohit_landing_x(&scene, None, garg_x, RelRow::Same),
+                ));
+                assert!(all(
+                    nohit_landing_xs(&scene, None, garg_x, RelRow::Same),
                     garg_x - 125 - 1
-                );
+                ));
             }
         }
     }

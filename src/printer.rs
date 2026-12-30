@@ -208,33 +208,63 @@ fn fmt_x_col(x: i32) -> String {
     format!("{}(col={})", x, (x as f32) / 80.)
 }
 
+/// Per-cob-row landing pixels merged across relations with `pick` (max for hit, min for nohit),
+/// over the cob rows that have every relation in `lists` (e.g. three_rows needs a row above).
+fn merge_rows(lists: &[&[(i32, i32)]], pick: fn(i32, i32) -> i32) -> Vec<(i32, i32)> {
+    lists[0]
+        .iter()
+        .filter_map(|&(row, first)| {
+            lists[1..].iter().try_fold(first, |acc, list| {
+                list.iter().find(|&&(r, _)| r == row).map(|&(_, x)| pick(acc, x))
+            })
+            .map(|x| (row, x))
+        })
+        .collect()
+}
+
+/// `label=X` with the value shared by most cob rows, plus `label_rowN=Y` for rows that differ.
+fn fmt_by_row(label: &str, vals: &[(i32, i32)]) -> String {
+    let count = |x: i32| vals.iter().filter(|&&(_, v)| v == x).count();
+    let common = vals
+        .iter()
+        .map(|&(_, x)| x)
+        .max_by_key(|&x| count(x))
+        .expect("at least one cob row");
+    let mut s = format!("{}={}", label, fmt_x_col(common));
+    for &(row, x) in vals.iter().filter(|&&(_, x)| x != common) {
+        s += &format!(" {}_row{}={}", label, row, fmt_x_col(x));
+    }
+    s
+}
+
 pub fn print_hit_landing_x(scene: &game::Scene, max_garg_x: i32, cob_col: Option<i32>) {
-    let hit = |rel| game::hit_landing_x(scene, cob_col, max_garg_x, rel);
+    let hit = |rel| game::hit_landing_xs(scene, cob_col, max_garg_x, rel);
     let (above, same, below) = (hit(RelRow::Above), hit(RelRow::Same), hit(RelRow::Below));
     match scene {
         game::Scene::DE | game::Scene::PE => {
-            let same_below = same.max(below);
+            let same_below = merge_rows(&[&same, &below], i32::max);
+            let three_rows = merge_rows(&[&above, &same, &below], i32::max);
             outln!(
-                "hit garg_x={} same_below={} three_rows={}",
+                "hit garg_x={} {} {}",
                 max_garg_x,
-                fmt_x_col(same_below),
-                fmt_x_col(same_below.max(above)),
+                fmt_by_row("same_below", &same_below),
+                fmt_by_row("three_rows", &three_rows),
             );
         }
         game::Scene::RE => {
             outln!(
-                "hit garg_x={} above={} same={} below={}",
+                "hit garg_x={} {} {} {}",
                 max_garg_x,
-                fmt_x_col(above),
-                fmt_x_col(same),
-                fmt_x_col(below),
+                fmt_by_row("above", &above),
+                fmt_by_row("same", &same),
+                fmt_by_row("below", &below),
             );
         }
     }
 }
 
 pub fn print_nohit_landing_x(scene: &game::Scene, min_garg_x: i32, cob_col: Option<i32>) {
-    let nohit = |rel| game::nohit_landing_x(scene, cob_col, min_garg_x, rel);
+    let nohit = |rel| game::nohit_landing_xs(scene, cob_col, min_garg_x, rel);
     let (above, same, below) = (
         nohit(RelRow::Above),
         nohit(RelRow::Same),
@@ -242,20 +272,21 @@ pub fn print_nohit_landing_x(scene: &game::Scene, min_garg_x: i32, cob_col: Opti
     );
     match scene {
         game::Scene::DE | game::Scene::PE => {
+            let same_below = merge_rows(&[&same, &below], i32::min);
             outln!(
-                "nohit garg_x={} same_below={} above={}",
+                "nohit garg_x={} {} {}",
                 min_garg_x,
-                fmt_x_col(same.min(below)),
-                fmt_x_col(above),
+                fmt_by_row("same_below", &same_below),
+                fmt_by_row("above", &above),
             );
         }
         game::Scene::RE => {
             outln!(
-                "nohit garg_x={} above={} same={} below={}",
+                "nohit garg_x={} {} {} {}",
                 min_garg_x,
-                fmt_x_col(above),
-                fmt_x_col(same),
-                fmt_x_col(below),
+                fmt_by_row("above", &above),
+                fmt_by_row("same", &same),
+                fmt_by_row("below", &below),
             );
         }
     }
