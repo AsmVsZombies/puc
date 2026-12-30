@@ -89,6 +89,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 | `explode` | 炮伤随时间变化 |
 | `refresh` | 刷新意外率 |
 | `pogo` | 跳跳全收范围 |
+| `survive` | 受击率 / 存活统计 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 
 `--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。

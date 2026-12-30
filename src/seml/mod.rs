@@ -245,8 +245,12 @@ fn build_params(kind: SemlType, p: &Params, original_scene: &str, threads: Optio
             obj.insert("huge".into(), json!(p.huge.unwrap_or(false)));
             obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
         }
-        SemlType::Smash | SemlType::Explode => {
+        SemlType::Smash => {
             obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
+        }
+        SemlType::Explode => {
+            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
+            obj.insert("rawExplode".into(), json!(p.raw_explode.unwrap_or(false)));
         }
         SemlType::Refresh => {
             obj.insert(

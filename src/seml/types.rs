@@ -157,6 +157,7 @@ pub struct Params {
     pub dance: Option<bool>,       // dance:
     pub natural: Option<bool>,     // natural:
     pub cob_delay: Option<bool>,   // cobDelay: -> disableCobDelay = !cob_delay
+    pub raw_explode: Option<bool>, // rawExplode: (explode calculator)
     pub show_std: bool,            // std:
     pub hit_thres: Option<i32>,    // hitThres: (survive calculator; default 1800)
     pub ncobs: Option<i32>,        // ncobs: (reuse calculator)

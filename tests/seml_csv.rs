@@ -311,7 +311,10 @@ w1 601
     // Lone w1 column plus the 总计 total, both certain at 100%.
     assert_eq!(cells.len(), 2, "expected w1,total cells: {avg}");
     for cell in &cells {
-        assert!((cell - 100.0).abs() < 0.01, "expected 100%, got {cell}: {avg}");
+        assert!(
+            (cell - 100.0).abs() < 0.01,
+            "expected 100%, got {cell}: {avg}"
+        );
     }
 }
 
@@ -322,4 +325,50 @@ fn absent_csv_writes_no_file() {
     assert!(!stdout.contains("CSV written to"), "unexpected CSV notice");
     // The flag default is off — nothing should have been created anywhere we own.
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// 瞬伤 equals the sum of its three row columns and 炮伤 = 瞬伤 + 损伤, in
+/// both the default (pop-timing averaged) and `rawExplode:true` modes.
+#[test]
+fn explode_csv_rows_sum_in_both_modes() {
+    let src = std::fs::read_to_string(fixture("explode.seml")).unwrap();
+    let src = src.replace("repeat:10000", "repeat:300");
+    for raw in [false, true] {
+        let dir = TmpDir::new(if raw { "explode_raw" } else { "explode" });
+        let seml = dir.path().join("e.seml");
+        let body = if raw {
+            format!("rawExplode:true\n{src}")
+        } else {
+            src.clone()
+        };
+        std::fs::write(&seml, body).unwrap();
+        let target = dir.path().join("out.csv");
+        run(&[
+            "seml",
+            "explode",
+            seml.to_str().unwrap(),
+            "--csv",
+            target.to_str().unwrap(),
+        ]);
+        let csv = read_csv_body(&target);
+        let last = csv.lines().last().unwrap();
+        let cells: Vec<&str> = last.split(',').collect();
+        // tick, then 6 groups of 3 waves, each group followed by an empty cell.
+        let cell = |group: usize, wave: usize| -> f64 {
+            cells[1 + group * 4 + wave]
+                .trim_matches(|c| c == '[' || c == ']')
+                .parse()
+                .unwrap_or_else(|_| panic!("bad cell in {last}"))
+        };
+        for w in 0..3 {
+            let (total, explode, hp) = (cell(0, w), cell(1, w), cell(2, w));
+            let rows = cell(3, w) + cell(4, w) + cell(5, w);
+            assert!((explode - rows).abs() < 0.003, "raw={raw} rows: {last}");
+            assert!(
+                (total - explode - hp).abs() < 0.003,
+                "raw={raw} total: {last}"
+            );
+            assert!(explode > 0.0, "raw={raw} no 瞬伤: {last}");
+        }
+    }
 }

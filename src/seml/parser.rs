@@ -133,6 +133,10 @@ pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> 
             if let Some(b) = parse_bool_arg(&mut seen, "cobDelay", line_num, &line)? {
                 params.cob_delay = Some(b);
             }
+        } else if symbol.starts_with("rawExplode:") {
+            if let Some(b) = parse_bool_arg(&mut seen, "rawExplode", line_num, &line)? {
+                params.raw_explode = Some(b);
+            }
         } else if symbol.starts_with("std:") {
             if let Some(b) = parse_bool_arg(&mut seen, "std", line_num, &line)? {
                 params.show_std = b;

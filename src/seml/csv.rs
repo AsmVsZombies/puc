@@ -13,8 +13,8 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::format::{explode_pair, explode_row_pair, no_neg_zero};
-use super::stats::{edge_bound, total_loss_bound, zero_mean_bound, Round, BITE_TIER, EXPLODE_TIER};
+use super::format::{explode_tick, no_neg_zero};
+use super::stats::{edge_bound, Round};
 use super::types::Params;
 use super::zombie;
 
@@ -72,27 +72,12 @@ fn format_mean_std(mean: f64, sd: f64, suffix: &str, fallback_precision: i32) ->
 }
 
 /// [`format_mean_std`] for a proportion shown as `mean = p * scale` over `n`
-/// independent units, except that p == 0 or 1 shows its one-sided 95% bound
+/// independent units, except that p == 0 or 1 shows its exact-95%-interval end
 /// at 2 significant figures.
 fn format_rate_std(mean: f64, sd: f64, scale: f64, n: i64, suffix: &str, fallback: i32) -> String {
     match edge_bound(mean, scale, n, Round::SigFigs(2)) {
         Some(b) => format!("{}{}", b, suffix),
         None => format_mean_std(mean, sd, suffix, fallback),
-    }
-}
-
-/// `vendor/common/test.h::sample_standard_error`.
-fn sample_standard_error(sum: f64, sum_sq: f64, count: i64) -> f64 {
-    if count < 2 {
-        return 0.0;
-    }
-    let n = count as f64;
-    let mean = sum / n;
-    let variance = (sum_sq - n * mean * mean) / (n - 1.0);
-    if variance > 0.0 {
-        (variance / n).sqrt()
-    } else {
-        0.0
     }
 }
 
@@ -537,45 +522,44 @@ pub fn explode(v: &Value, p: &Params) -> String {
         s.push('\n');
     }
 
-    // Per-tick data rows. `bounds[idx]`, when set, replaces `mean±se` with a
-    // one-sided bound (see `stats::zero_mean_bound` / `total_loss_bound`).
-    let to_string =
-        |vals: &[Option<f64>], ses: &[Option<f64>], bounds: &[Option<String>]| -> String {
-            let valid_count = vals.iter().filter(|x| x.is_some()).count();
-            let mut min_idx: Option<usize> = None;
-            if valid_count > 1 {
-                let mut min: Option<f64> = None;
-                for (idx, val) in vals.iter().enumerate() {
-                    if let Some(x) = val {
-                        if min.is_none_or(|m| *x <= m) {
-                            min = Some(*x);
-                            min_idx = Some(idx);
-                        }
-                    }
-                }
-            }
-            let mut out = String::new();
+    // Per-tick data rows.
+    let to_string = |vals: &[Option<f64>], ses: &[Option<f64>]| -> String {
+        let valid_count = vals.iter().filter(|x| x.is_some()).count();
+        let mut min_idx: Option<usize> = None;
+        if valid_count > 1 {
+            let mut min: Option<f64> = None;
             for (idx, val) in vals.iter().enumerate() {
                 if let Some(x) = val {
-                    let cell = if show_std {
-                        bounds[idx]
-                            .clone()
-                            .unwrap_or_else(|| format_mean_std(*x, ses[idx].unwrap_or(0.0), "", 3))
-                    } else {
-                        format!("{:.3}", x)
-                    };
-                    if min_idx == Some(idx) {
-                        out.push('[');
-                        out.push_str(&cell);
-                        out.push(']');
-                    } else {
-                        out.push_str(&cell);
+                    if min.is_none_or(|m| *x <= m) {
+                        min = Some(*x);
+                        min_idx = Some(idx);
                     }
                 }
-                out.push(',');
             }
-            out
-        };
+        }
+        let mut out = String::new();
+        for (idx, val) in vals.iter().enumerate() {
+            if let Some(x) = val {
+                // Losses are non-negative, so a zero mean means every run was 0.
+                let cell = if show_std && *x == 0.0 {
+                    "0".to_string()
+                } else if show_std {
+                    format_mean_std(*x, ses[idx].unwrap_or(0.0), "", 3)
+                } else {
+                    format!("{:.3}", x)
+                };
+                if min_idx == Some(idx) {
+                    out.push('[');
+                    out.push_str(&cell);
+                    out.push(']');
+                } else {
+                    out.push_str(&cell);
+                }
+            }
+            out.push(',');
+        }
+        out
+    };
 
     let mut tick = first;
     while tick <= last {
@@ -589,7 +573,6 @@ pub fn explode(v: &Value, p: &Params) -> String {
         let mut hp_se = Vec::with_capacity(n_waves);
         let mut row_loss: [Vec<Option<f64>>; 3] = Default::default();
         let mut row_se: [Vec<Option<f64>>; 3] = Default::default();
-        let mut loss_bounds: Vec<Option<String>> = Vec::with_capacity(n_waves);
 
         for w in waves {
             let start = i(w, "startTick");
@@ -603,72 +586,34 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 loss_se.push(None);
                 explode_se.push(None);
                 hp_se.push(None);
-                loss_bounds.push(None);
                 for (l, se) in row_loss.iter_mut().zip(row_se.iter_mut()) {
                     l.push(None);
                     se.push(None);
                 }
             } else {
-                // 瞬伤 and its row split combine the realized explosion damage
-                // with the pop-timing-averaged estimate (`rb`, see
-                // stats::ExplodePair); 损伤 is the realized hp loss.
                 let idx = (tick - start) as usize;
-                let li = &infos[idx];
-                let sq = sqs.get(idx);
-                let rb = rbs.get(idx);
-                let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
-                let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
-                let pair = explode_pair(li, sq, rb);
-                let beta = pair.beta(repeat);
-                let explode = pair.mean(beta, repeat);
-                let e_se = pair.se(beta, repeat);
-                let hp = i(li, "hpLoss") as f64;
-                let r = repeat as f64;
-                let h_se = sample_standard_error(hp, sq_f("hp"), repeat);
-                loss.push(Some(explode + hp / r));
-                explode_loss.push(Some(explode));
-                hp_loss.push(Some(hp / r));
-                loss_se.push(Some(pair.total_se(
-                    beta,
-                    hp,
-                    sq_f("hp"),
-                    sq_f("total"),
-                    rb_f("totalSq"),
-                    repeat,
-                )));
-                explode_se.push(Some(e_se));
-                hp_se.push(Some(h_se));
-                loss_bounds.push(total_loss_bound(explode, e_se, hp / r, h_se, repeat));
-                for (k, key) in ["fromUpper", "fromSame", "fromLower"].iter().enumerate() {
-                    // The total's beta keeps the three rows summing to 瞬伤.
-                    let row = explode_row_pair(li, sq, rb, key);
-                    row_loss[k].push(Some(row.mean(beta, repeat)));
-                    row_se[k].push(Some(row.se(beta, repeat)));
+                let t = explode_tick(&infos[idx], sqs.get(idx), rbs.get(idx), repeat);
+                loss.push(Some(t.explode + t.hp));
+                explode_loss.push(Some(t.explode));
+                hp_loss.push(Some(t.hp));
+                loss_se.push(Some(t.total_se));
+                explode_se.push(Some(t.explode_se));
+                hp_se.push(Some(t.hp_se));
+                for k in 0..3 {
+                    row_loss[k].push(Some(t.rows[k]));
+                    row_se[k].push(Some(t.rows_se[k]));
                 }
             }
         }
 
-        let zero_bounds = |vals: &[Option<f64>], tier: f64| -> Vec<Option<String>> {
-            vals.iter()
-                .map(|v| v.and_then(|x| zero_mean_bound(x, tier, repeat)))
-                .collect()
-        };
-        s.push_str(&to_string(&loss, &loss_se, &loss_bounds));
+        s.push_str(&to_string(&loss, &loss_se));
         s.push(',');
-        s.push_str(&to_string(
-            &explode_loss,
-            &explode_se,
-            &zero_bounds(&explode_loss, EXPLODE_TIER),
-        ));
+        s.push_str(&to_string(&explode_loss, &explode_se));
         s.push(',');
-        s.push_str(&to_string(
-            &hp_loss,
-            &hp_se,
-            &zero_bounds(&hp_loss, BITE_TIER),
-        ));
+        s.push_str(&to_string(&hp_loss, &hp_se));
         s.push(',');
         for (l, se) in row_loss.iter().zip(&row_se) {
-            s.push_str(&to_string(l, se, &zero_bounds(l, EXPLODE_TIER)));
+            s.push_str(&to_string(l, se));
             s.push(',');
         }
         s.push('\n');

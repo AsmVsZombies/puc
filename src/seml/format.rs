@@ -5,7 +5,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::stats::{edge_bound, ExplodePair, Round};
+use super::stats::{edge_bound, sample_standard_error, Round};
 use super::types::Params;
 use super::zombie;
 
@@ -51,7 +51,7 @@ pub(super) fn no_neg_zero(v: f64, dp: i32) -> f64 {
 }
 
 /// `n` is the number of independent units behind the estimate; with `std:`
-/// on, an estimate of exactly 0% or 100% shows its one-sided 95% bound.
+/// on, an estimate of exactly 0% or 100% shows its exact-95%-interval end.
 fn fmt_pct(mean: f64, se: f64, n: i64, show_std: bool) -> String {
     if show_std {
         if let Some(b) = edge_bound(mean, 100.0, n, Round::Decimals(2)) {
@@ -366,41 +366,64 @@ fn effective_smash_ops(actions: &[(i64, String)], states: &[Value]) -> String {
 
 // --- explode ----------------------------------------------------------------
 
-/// Run sums of the realized explosion damage (`lossInfos` / `lossSumSq`) and
-/// the pop-timing-averaged estimate (`rb`) for one tick of an explode wave.
-pub(super) fn explode_pair(li: &Value, sq: Option<&Value>, rb: Option<&Value>) -> ExplodePair {
-    let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
-    let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
-    ExplodePair {
-        x: (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64 * 300.0,
-        xx: sq_f("explode"),
-        a: rb_f("explode"),
-        aa: rb_f("explodeSq"),
-        dd: rb_f("diffSq"),
-    }
+/// Per-run means and standard errors of one tick of an explode wave. 瞬伤 and
+/// its row split use the pop-timing-averaged estimate (`rb`) when present,
+/// otherwise (`rawExplode:true`) the realized explosions; 损伤 is always the
+/// realized hp loss.
+pub(super) struct ExplodeTick {
+    pub explode: f64,
+    pub explode_se: f64,
+    pub hp: f64,
+    pub hp_se: f64,
+    pub total_se: f64,
+    pub rows: [f64; 3],
+    pub rows_se: [f64; 3],
 }
 
-/// [`explode_pair`] for one row split (`fromUpper` / `fromSame` / `fromLower`).
-pub(super) fn explode_row_pair(
+pub(super) const EXPLODE_ROWS: [&str; 3] = ["fromUpper", "fromSame", "fromLower"];
+
+pub(super) fn explode_tick(
     li: &Value,
     sq: Option<&Value>,
     rb: Option<&Value>,
-    key: &str,
-) -> ExplodePair {
+    n: i64,
+) -> ExplodeTick {
     let sq_f = |key: &str| sq.and_then(|q| f(q, key)).unwrap_or(0.0);
-    let rb_f = |key: &str| rb.and_then(|q| f(q, key)).unwrap_or(0.0);
-    ExplodePair {
-        x: i(li, key) as f64 * 300.0,
-        xx: sq_f(key),
-        a: rb_f(key),
-        aa: rb_f(&format!("{key}Sq")),
-        dd: rb_f(&format!("{key}DiffSq")),
+    // Sums of the 瞬伤 source: (value, value^2) for the total, each row, and
+    // the sum of (瞬伤 + 损伤)^2.
+    let (e, rows, total_sq) = match rb {
+        Some(q) => {
+            let g = |key: &str| f(q, key).unwrap_or(0.0);
+            (
+                (g("explode"), g("explodeSq")),
+                EXPLODE_ROWS.map(|k| (g(k), g(&format!("{k}Sq")))),
+                g("totalSq"),
+            )
+        }
+        None => (
+            (
+                EXPLODE_ROWS.iter().map(|k| i(li, k)).sum::<i64>() as f64 * 300.0,
+                sq_f("explode"),
+            ),
+            EXPLODE_ROWS.map(|k| (i(li, k) as f64 * 300.0, sq_f(k))),
+            sq_f("total"),
+        ),
+    };
+    let h = i(li, "hpLoss") as f64;
+    let r = n.max(1) as f64;
+    ExplodeTick {
+        explode: e.0 / r,
+        explode_se: sample_standard_error(e.0, e.1, n),
+        hp: h / r,
+        hp_se: sample_standard_error(h, sq_f("hp"), n),
+        total_se: sample_standard_error(e.0 + h, total_sq, n),
+        rows: rows.map(|(s, _)| s / r),
+        rows_se: rows.map(|(s, ss)| sample_standard_error(s, ss, n)),
     }
 }
 
 pub fn explode(v: &Value, _p: &Params, compact: bool) {
     let repeat_n = i(v, "repeat").max(1);
-    let repeat = repeat_n as f64;
     let waves = arr(v, "waves");
 
     outln!("seml explode repeat={}", i(v, "repeat"));
@@ -429,8 +452,7 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
             t!("seml_hp_loss")
         );
 
-        // Expected explosions per run (same estimate as csv::explode) and
-        // realized hp loss.
+        // Per-run 瞬伤 by row (same estimate as csv::explode) and realized hp loss.
         let loss = arr(wave, "lossInfos");
         let sqs = arr(wave, "lossSumSq");
         let rbs = arr(wave, "rb");
@@ -440,16 +462,11 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
             if compact && !sample_tick(tick, start_tick, end_tick) {
                 continue;
             }
-            let (sq, rb) = (sqs.get(idx), rbs.get(idx));
-            let beta = explode_pair(li, sq, rb).beta(repeat_n);
-            let count =
-                |key: &str| explode_row_pair(li, sq, rb, key).mean(beta, repeat_n) / 300.0;
-            let upper = count("fromUpper");
-            let same = count("fromSame");
-            let lower = count("fromLower");
-            let hp = i(li, "hpLoss") as f64 / repeat;
+            let t = explode_tick(li, sqs.get(idx), rbs.get(idx), repeat_n);
+            let [upper, same, lower] = t.rows;
+            let hp = t.hp;
             outln!(
-                "    {:<8} {:<10.1} {:<10.1} {:<10.1} {:<12.1}",
+                "    {:<8} {:<10.3} {:<10.3} {:<10.3} {:<12.3}",
                 tick,
                 upper,
                 same,
@@ -464,6 +481,48 @@ fn sample_tick(tick: i64, start: i64, end: i64) -> bool {
     tick == start || tick == end || tick % 50 == 0
 }
 
+#[cfg(test)]
+mod explode_tick_tests {
+    use super::*;
+    use serde_json::json;
+
+    // Two runs: realized explosions (upper, same, lower) = (0,1,0) and (1,0,0),
+    // hp loss 4 and 0; pop-timing averages A = 120 and 90 split by row.
+    fn fixture() -> (Value, Value, Value) {
+        let li = json!({"fromUpper": 1, "fromSame": 1, "fromLower": 0, "hpLoss": 4});
+        let sq = json!({"explode": 180000.0, "hp": 16.0, "total": 304.0f64.powi(2) + 300.0f64.powi(2),
+            "fromUpper": 90000.0, "fromSame": 90000.0, "fromLower": 0.0});
+        let rb = json!({"explode": 210.0, "explodeSq": 120.0f64.powi(2) + 90.0f64.powi(2),
+            "fromUpper": 30.0, "fromUpperSq": 900.0,
+            "fromSame": 170.0, "fromSameSq": 100.0f64.powi(2) + 70.0f64.powi(2),
+            "fromLower": 10.0, "fromLowerSq": 100.0,
+            "totalSq": 124.0f64.powi(2) + 90.0f64.powi(2)});
+        (li, sq, rb)
+    }
+
+    #[test]
+    fn uses_rb_when_present() {
+        let (li, sq, rb) = fixture();
+        let t = explode_tick(&li, Some(&sq), Some(&rb), 2);
+        assert!((t.explode - 105.0).abs() < 1e-9);
+        assert!((t.explode_se - 15.0).abs() < 1e-9);
+        assert!((t.hp - 2.0).abs() < 1e-9);
+        assert!((t.total_se - 17.0).abs() < 1e-9);
+        assert!((t.rows.iter().sum::<f64>() - t.explode).abs() < 1e-9);
+        assert!((t.rows[1] - 85.0).abs() < 1e-9 && (t.rows_se[1] - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn falls_back_to_realized_without_rb() {
+        let (li, sq, _) = fixture();
+        let t = explode_tick(&li, Some(&sq), None, 2);
+        assert!((t.explode - 300.0).abs() < 1e-9);
+        assert!(t.explode_se.abs() < 1e-9);
+        assert!((t.total_se - 2.0).abs() < 1e-9);
+        assert_eq!(t.rows, [150.0, 150.0, 0.0]);
+        assert!((t.rows_se[0] - 150.0).abs() < 1e-9);
+    }
+}
 // --- refresh ----------------------------------------------------------------
 
 pub fn refresh(v: &Value, p: &Params, compact: bool) {
