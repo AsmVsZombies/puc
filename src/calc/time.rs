@@ -77,51 +77,10 @@ fn cob_x(col: f64) -> f64 {
     }
 }
 
-// roof cob explosion x/y (CobRow fixed at 3), ported from the workbook VBA.
+// roof cob explosion x/y, shared with the interception calculator.
 fn roof_cob_xy(col: f64, row: i32, tail: i32) -> (f64, f64) {
-    let cob_row = 3;
-    let cob_col = if tail >= 7 { 7 } else { tail };
-    let mut x = round_x(col) as i32;
-    let mut y = 209 + (row - 1) * 85;
-
-    let step1 = if x <= 206 {
-        0
-    } else if x >= 527 {
-        5
-    } else {
-        (x - 127) / 80
-    };
-    y -= step1 * 20;
-
-    let (left_edge, right_edge, step2_shift) = if cob_col == 1 {
-        (87, 524, 0)
-    } else if cob_col >= 7 {
-        (510, 523, 5)
-    } else {
-        (80 * cob_col - 13, 524, 5)
-    };
-    let step2 = if x <= left_edge {
-        0
-    } else if x >= right_edge {
-        (right_edge - left_edge + 3) / 4 - step2_shift
-    } else {
-        (x - left_edge + 3) / 4 - step2_shift
-    };
-    y -= step2;
-
-    if x == left_edge && (2..=6).contains(&cob_col) {
-        if (3..=5).contains(&cob_row) {
-            y += 5;
-        }
-        if cob_row == 3 && cob_col == 6 {
-            y -= 5;
-        }
-    }
-    if y < 0 {
-        y = 0;
-    }
-    x = if x >= 7 { x - 7 } else { x - 6 };
-    (x as f64, y as f64)
+    let c = crate::game::roof_cob_center(round_x(col) as i32, row, tail);
+    (c.x as f64, c.y as f64)
 }
 
 // largest t with raw[t] >= thr (descending column); None if no entry qualifies.

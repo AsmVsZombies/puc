@@ -14,6 +14,7 @@ i18n!("locales", fallback = "zh");
 pub mod calc;
 mod constants;
 mod game;
+mod imp_garg_tables;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod parser;

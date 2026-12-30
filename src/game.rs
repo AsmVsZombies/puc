@@ -14,60 +14,12 @@ const IMP_DEFENSE_HEIGHT: i32 = 115;
 pub const MIN_GARG_X: f32 = -152.; // 如果 x <= -152., 巨人将进家
 pub const MAX_GARG_X: f32 = 854.;
 pub const ICE_SLOW_TOTAL_TIME: i32 = 2000;
-const DE_COB_DIST: CobDist = CobDist {
-    hit_above: 111,
-    hit_same: 125,
-    hit_below: 125,
-};
-const PE_COB_DIST: CobDist = CobDist {
-    hit_above: 118,
-    hit_same: 125,
-    hit_below: 125,
-};
-const RE_COB_DIST: [CobDist; 8] = [
-    CobDist {
-        hit_above: 125,
-        hit_same: 124,
-        hit_below: 84,
-    },
-    CobDist {
-        hit_above: 125,
-        hit_same: 125,
-        hit_below: 102,
-    },
-    CobDist {
-        hit_above: 125,
-        hit_same: 125,
-        hit_below: 114,
-    },
-    CobDist {
-        hit_above: 125,
-        hit_same: 125,
-        hit_below: 121,
-    },
-    CobDist {
-        hit_above: 124,
-        hit_same: 125,
-        hit_below: 124,
-    },
-    CobDist {
-        hit_above: 121,
-        hit_same: 125,
-        hit_below: 125,
-    },
-    CobDist {
-        hit_above: 118,
-        hit_same: 125,
-        hit_below: 125,
-    },
-    CobDist {
-        hit_above: 118,
-        hit_same: 125,
-        hit_below: 125,
-    },
-];
 const FLOAT_INT_DIFF_TOLERANCE: f32 = 0.01;
-pub const MAX_INTERCEPTION_DELAY: i32 = 999;
+const GARG_DEFENSE_SHIFT: IntVec2 = IntVec2 { x: -17, y: -38 };
+const GARG_DEFENSE_WIDTH: i32 = 125;
+const GARG_DEFENSE_HEIGHT: i32 = 154;
+const MAX_HIT_COL_PIXEL: i32 = 799;
+const COB_HIT_SCAN_RANGE: i32 = 300;
 
 #[derive(Debug)]
 struct Vec2 {
@@ -153,10 +105,22 @@ pub enum DelayMode {
     Delay3, // 拦三行（上、本、下）
 }
 
-pub struct CobDist {
-    pub hit_above: i32, // 炸上行巨人炮距
-    pub hit_same: i32,  // 炸本行巨人炮距
-    pub hit_below: i32, // 炸下行巨人炮距
+/// Garg row relative to the cob row.
+#[derive(Clone, Copy)]
+pub enum RelRow {
+    Above,
+    Same,
+    Below,
+}
+
+impl RelRow {
+    fn offset(self) -> i32 {
+        match self {
+            RelRow::Above => -1,
+            RelRow::Same => 0,
+            RelRow::Below => 1,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -246,16 +210,6 @@ impl Scene {
         }
     }
 
-    pub fn cob_dist(&self, cob_col: Option<i32>) -> &CobDist {
-        match self {
-            Scene::DE => &DE_COB_DIST,
-            Scene::PE => &PE_COB_DIST,
-            Scene::RE => RE_COB_DIST
-                .get((cob_col.expect(&t!("need_cob_col")) - 1) as usize)
-                .unwrap(),
-        }
-    }
-
     fn row_height(&self) -> i32 {
         match self {
             Scene::DE => 100,
@@ -277,39 +231,19 @@ impl Scene {
 
 #[derive(Clone)]
 pub enum Cob {
-    Ground {
-        row: i32,
-        col: f32,
-    },
-    Roof {
-        row: i32,
-        col: f32,
-        cob_col: i32,
-        cob_row: i32,
-    },
+    Ground { row: i32, col: f32 },
+    Roof { row: i32, col: f32, cob_col: i32 },
 }
 
 impl Cob {
     pub fn row(&self) -> i32 {
         match self {
-            Cob::Ground { row, col: _ } => *row,
-            Cob::Roof {
-                row,
-                col: _,
-                cob_col: _,
-                cob_row: _,
-            } => *row,
+            Cob::Ground { row, .. } | Cob::Roof { row, .. } => *row,
         }
     }
     pub fn col(&self) -> f32 {
         match self {
-            Cob::Ground { row: _, col } => *col,
-            Cob::Roof {
-                row: _,
-                col,
-                cob_col: _,
-                cob_row: _,
-            } => *col,
+            Cob::Ground { col, .. } | Cob::Roof { col, .. } => *col,
         }
     }
 }
@@ -325,100 +259,167 @@ pub struct Explode {
     hittable_rows: Vec<i32>,
 }
 
+fn cob_explode_x(x: i32) -> i32 {
+    if x >= 7 {
+        x - 7
+    } else {
+        x - 6
+    }
+}
+
+/// Roof cob explosion center for landing pixel `x` (= round(col * 80)), target row `row` and
+/// tail column `cob_col`. The game adds a further ±5 px at `x == left_edge` that depends on the
+/// cob's own row (float rounding); it is deliberately not modelled.
+pub fn roof_cob_center(x: i32, row: i32, cob_col: i32) -> IntVec2 {
+    let mut y = 209 + (row - 1) * 85;
+    let step1 = if x <= 206 {
+        0
+    } else if x >= 527 {
+        5
+    } else {
+        (x - 127) / 80
+    };
+    y -= step1 * 20;
+
+    let (left_edge, right_edge) = if cob_col >= 7 {
+        (510, 523)
+    } else {
+        (80 * cob_col - 13, 524)
+    };
+    let step2_shift = 5;
+    let step2 = if x <= left_edge {
+        0
+    } else if x >= right_edge {
+        (right_edge - left_edge + 3) / 4 - step2_shift
+    } else {
+        (x - left_edge + 3) / 4 - step2_shift
+    };
+    y -= step2;
+
+    IntVec2 {
+        x: cob_explode_x(x),
+        y: cmp::max(y, 0),
+    }
+}
+
+fn cob_center(scene: &Scene, row: i32, x: i32, cob_col: Option<i32>) -> IntVec2 {
+    match cob_col {
+        Some(cob_col) if scene.is_roof() => roof_cob_center(x, row, cob_col),
+        _ => IntVec2 {
+            x: cob_explode_x(x),
+            y: 120 + (row - 1) * scene.row_height(),
+        },
+    }
+}
+
 impl Explode {
     pub fn of_cob(cob: &Cob, scene: &Scene) -> Explode {
-        let row_height = scene.row_height();
-        match cob {
-            Cob::Ground { row, col } => {
-                let mut x = (col * COL_WIDTH as f32).round() as i32;
-                x = if x >= 7 { x - 7 } else { x - 6 };
-                let y = 120 + ((row - 1) * row_height);
-                Explode {
-                    range: Circle {
-                        center: IntVec2 { x, y },
-                        radius: COB_RADIUS,
-                    },
-                    hittable_rows: scene.hittable_rows(*row, COB_HIT_RANGE),
-                }
-            }
-            Cob::Roof {
-                row,
-                col,
-                cob_col,
-                cob_row,
-            } => {
-                let mut x = (col * COL_WIDTH as f32).round() as i32;
-                let mut y = 209 + (row - 1) * row_height;
-
-                let step1: i32;
-                if x <= 206 {
-                    step1 = 0;
-                } else if x >= 527 {
-                    step1 = 5;
-                } else {
-                    step1 = (x - 127) / 80;
-                }
-                y -= step1 * 20;
-
-                let (left_edge, right_edge, step2_shift): (i32, i32, i32);
-                if *cob_col == 1 {
-                    left_edge = 87;
-                    right_edge = 524;
-                    step2_shift = 0;
-                } else if *cob_col >= 7 {
-                    left_edge = 510;
-                    right_edge = 523;
-                    step2_shift = 5;
-                } else {
-                    left_edge = 80 * *cob_col - 13;
-                    right_edge = 524;
-                    step2_shift = 5;
-                }
-
-                let step2: i32;
-                if x <= left_edge {
-                    step2 = 0;
-                } else if x >= right_edge {
-                    step2 = (right_edge - left_edge + 3) / 4 - step2_shift;
-                } else {
-                    step2 = (x - left_edge + 3) / 4 - step2_shift;
-                }
-                y -= step2;
-
-                if x == left_edge && *cob_col >= 2 && *cob_col <= 6 {
-                    if *cob_row >= 3 && *cob_row <= 5 {
-                        y += 5;
-                    }
-                    if *cob_row == 3 && *cob_col == 6 {
-                        y -= 5;
-                    }
-                }
-
-                y = cmp::max(y, 0);
-                x = if x >= 7 { x - 7 } else { x - 6 };
-                Explode {
-                    range: Circle {
-                        center: IntVec2 { x, y },
-                        radius: COB_RADIUS,
-                    },
-                    hittable_rows: scene.hittable_rows(*row, COB_HIT_RANGE),
-                }
-            }
+        let x = (cob.col() * COL_WIDTH as f32).round() as i32;
+        let cob_col = match cob {
+            Cob::Ground { .. } => None,
+            Cob::Roof { cob_col, .. } => Some(*cob_col),
+        };
+        Explode {
+            range: Circle {
+                center: cob_center(scene, cob.row(), x, cob_col),
+                radius: COB_RADIUS,
+            },
+            hittable_rows: scene.hittable_rows(cob.row(), COB_HIT_RANGE),
         }
     }
 
     pub fn of_doom(Doom { row, col }: &Doom, scene: &Scene) -> Explode {
+        // Plant center: mY + 40 with the roof's GridToPixelY slope for columns left of 6.
+        let y = if scene.is_roof() {
+            110 + (row - 1) * scene.row_height() + 20 * cmp::max(0, 6 - col)
+        } else {
+            120 + (row - 1) * scene.row_height()
+        };
         Explode {
             range: Circle {
                 center: IntVec2 {
                     x: col * COL_WIDTH,
-                    y: 120 + (row - 1) * scene.row_height(),
+                    y,
                 },
                 radius: DOOM_RADIUS,
             },
             hittable_rows: scene.hittable_rows(*row, DOOM_HIT_RANGE),
         }
     }
+}
+
+fn cob_hits_garg(
+    scene: &Scene,
+    cob_row: i32,
+    x: i32,
+    cob_col: Option<i32>,
+    garg_x: i32,
+    garg_row: i32,
+) -> bool {
+    let rect = Rectangle {
+        upper_left: IntVec2 {
+            x: garg_x,
+            y: scene.zombie_base_y() + (garg_row - 1) * scene.row_height(),
+        } + GARG_DEFENSE_SHIFT,
+        width: GARG_DEFENSE_WIDTH,
+        height: GARG_DEFENSE_HEIGHT,
+    };
+    circle_rectangle_intersect(
+        &Circle {
+            center: cob_center(scene, cob_row, x, cob_col),
+            radius: COB_RADIUS,
+        },
+        &rect,
+    )
+}
+
+/// Cob rows for which a garg at `rel` to the cob row exists on the board.
+fn cob_rows_for_rel(scene: &Scene, rel: RelRow) -> Vec<i32> {
+    let rows = scene.all_rows();
+    rows.iter()
+        .copied()
+        .filter(|r| rows.contains(&(r + rel.offset())))
+        .collect()
+}
+
+/// Smallest landing pixel such that every landing pixel from it up to `garg_x` hits a garg at
+/// `garg_x` (truncated mX) in row `rel` to the cob row. Worst case over cob rows.
+pub fn hit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: RelRow) -> i32 {
+    cob_rows_for_rel(scene, rel)
+        .into_iter()
+        .map(|cob_row| {
+            let hits =
+                |x: i32| cob_hits_garg(scene, cob_row, x, cob_col, garg_x, cob_row + rel.offset());
+            let lowest = garg_x - COB_HIT_SCAN_RANGE;
+            let mut x = garg_x;
+            while x > lowest && !hits(x) {
+                x -= 1;
+            }
+            while x > lowest && hits(x - 1) {
+                x -= 1;
+            }
+            x
+        })
+        .max()
+        .unwrap()
+}
+
+/// Largest landing pixel such that no landing pixel from the far left up to it hits a garg at
+/// `garg_x` (truncated mX) in row `rel` to the cob row. Worst case over cob rows.
+pub fn nohit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: RelRow) -> i32 {
+    cob_rows_for_rel(scene, rel)
+        .into_iter()
+        .map(|cob_row| {
+            let hits =
+                |x: i32| cob_hits_garg(scene, cob_row, x, cob_col, garg_x, cob_row + rel.offset());
+            let mut x = cmp::max(garg_x - COB_HIT_SCAN_RANGE, 0);
+            while x < cmp::max(garg_x, MAX_HIT_COL_PIXEL) && !hits(x) {
+                x += 1;
+            }
+            x - 1
+        })
+        .min()
+        .unwrap()
 }
 
 #[derive(Debug)]
@@ -460,6 +461,14 @@ impl Position {
     }
 }
 
+fn roof_y_shift(x: f32, roof: bool) -> f32 {
+    if !roof || x >= 400. {
+        0.
+    } else {
+        (400. - x) / 4.
+    }
+}
+
 #[derive(Debug)]
 struct Imp {
     state: ImpState,
@@ -467,6 +476,67 @@ struct Imp {
     position: Position,
     exist_time: i32,
     chill_cd: i32,
+}
+
+impl Imp {
+    /// Imp thrown by a garg at `garg_pos` with random throw-distance reduction `rnd`, or None if the
+    /// garg does not throw (or `rnd` has no effect and a nonzero `rnd` would duplicate rnd = 0).
+    fn thrown(
+        garg_pos: &Vec2,
+        garg_row: i32,
+        rnd: f32,
+        chill_cd: i32,
+        scene: &Scene,
+    ) -> Option<Imp> {
+        if garg_pos.x <= GARG_THROW_IMP_THRES {
+            return None;
+        }
+        let mut imp_velocity_y = garg_pos.x - 360. - (if scene.is_roof() { 180. } else { 0. });
+        let lowerbound = if scene.is_roof() { -140. } else { 40. };
+        if imp_velocity_y >= lowerbound {
+            if imp_velocity_y > 140. {
+                imp_velocity_y -= rnd;
+            } else if rnd != 0.0 {
+                return None;
+            }
+        } else {
+            imp_velocity_y = lowerbound;
+        }
+        Some(Imp {
+            state: ImpState::S71,
+            position: Position {
+                x: garg_pos.x - 133.,
+                y: garg_pos.y,
+                h: 88.,
+                y_shift: roof_y_shift(garg_pos.x, scene.is_roof()),
+                row: garg_row,
+            },
+            velocity: Vec2 {
+                x: -3.,
+                y: imp_velocity_y / 3. * 0.5 * 0.05,
+            },
+            exist_time: 0,
+            chill_cd,
+        })
+    }
+
+    /// One flight update; returns true when the imp lands.
+    fn fly(&mut self, roof: bool) -> bool {
+        self.velocity.x += GRAVITY.x;
+        self.velocity.y += GRAVITY.y;
+        self.position.x += self.velocity.x;
+        let new_y_shift = roof_y_shift(self.position.x, roof);
+        // Two separate f32 additions, as in the game (altitude += vz; altitude += dy).
+        self.position.h += self.velocity.y;
+        self.position.h += new_y_shift - self.position.y_shift;
+        self.position.y_shift = new_y_shift;
+        if self.position.h <= 0. {
+            self.position.h = 0.;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[derive(PartialEq, Debug)]
@@ -499,88 +569,140 @@ impl Eat {
         }
     }
 
+    /// Doom acts in the plant phase, before the imp's bite in the zombie phase of the same tick,
+    /// so the first harmful doom tick is one after the bite.
     pub fn shift_to_plant_intercept(&mut self) {
-        match self {
-            Eat::Empty => {}
-            Eat::Some { eat, iceable } => {
-                *self = Eat::Some {
-                    eat: *eat,
-                    iceable: *iceable,
-                }
-            }
+        if let Eat::Some { eat, .. } = self {
+            *eat += 1;
         }
     }
 }
 
+/// Sorted, disjoint, non-adjacent tick segments `(start, end)`; `end == None` marks an open
+/// segment (every later tick), which can only be the last one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Ticks {
+    segments: Vec<(i32, Option<i32>)>,
+}
+
+impl Ticks {
+    /// `flags[i]` tells whether tick `first + i` belongs to the set; if `open`, the run reaching the
+    /// last flag continues forever.
+    fn from_flags(first: i32, flags: &[bool], open: bool) -> Ticks {
+        let mut segments = Vec::new();
+        let mut start: Option<i32> = None;
+        for (i, &flag) in flags.iter().enumerate() {
+            let tick = first + i as i32;
+            match (flag, start) {
+                (true, None) => start = Some(tick),
+                (false, Some(s)) => {
+                    segments.push((s, Some(tick - 1)));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = start {
+            let last = first + flags.len() as i32 - 1;
+            segments.push((s, if open { None } else { Some(last) }));
+        }
+        Ticks { segments }
+    }
+
+    fn end_value(end: Option<i32>) -> i32 {
+        end.unwrap_or(i32::MAX)
+    }
+
+    fn intersect(&self, other: &Ticks) -> Ticks {
+        let mut segments = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < self.segments.len() && j < other.segments.len() {
+            let (a_start, a_end) = self.segments[i];
+            let (b_start, b_end) = other.segments[j];
+            let start = cmp::max(a_start, b_start);
+            let end = cmp::min(Ticks::end_value(a_end), Ticks::end_value(b_end));
+            if start <= end {
+                segments.push((start, if end == i32::MAX { None } else { Some(end) }));
+            }
+            if Ticks::end_value(a_end) < Ticks::end_value(b_end) {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        Ticks { segments }
+    }
+
+    fn shift(&mut self, delta: i32) {
+        for (start, end) in &mut self.segments {
+            *start += delta;
+            if let Some(e) = end {
+                *e += delta;
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    /// Ticks at or after `tick`.
+    pub fn at_or_after(&self, tick: i32) -> Ticks {
+        self.intersect(&Ticks {
+            segments: vec![(tick, None)],
+        })
+    }
+
+    /// Ticks at or before `tick`.
+    pub fn at_or_before(&self, tick: i32) -> Ticks {
+        self.intersect(&Ticks {
+            segments: vec![(i32::MIN, Some(tick))],
+        })
+    }
+
+    /// Latest tick, or None if the set is empty or open-ended.
+    pub fn last_tick(&self) -> Option<i32> {
+        self.segments.last().and_then(|(_, end)| *end)
+    }
+}
+
+impl std::fmt::Display for Ticks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.segments.is_empty() {
+            return write!(f, "cannot");
+        }
+        let parts = self
+            .segments
+            .iter()
+            .map(|(start, end)| match end {
+                Some(end) => format!("{}~{}", start, end),
+                None => format!("{}+", start),
+            })
+            .collect::<Vec<_>>();
+        write!(f, "{}", parts.join(","))
+    }
+}
+
+/// Interceptable ticks. `Empty` means no trajectory was simulated (no garg throws); an empty
+/// `Ticks` means trajectories were simulated but no tick intercepts all of them.
 #[derive(PartialEq, Debug)]
 pub enum Intercept {
     Empty,
-    Fail,
-    OnlyHighIndexImp,
-    Success { min: i32, max: i32 },
+    Ticks(Ticks),
 }
 
 impl Intercept {
-    fn update(&mut self, curr_time: i32, position: &Position, explode: &Explode) {
-        let interceptable = position.interceptable(explode);
-        match self {
-            Self::Empty | Self::Fail => {
-                if interceptable {
-                    *self = Self::OnlyHighIndexImp;
-                } else {
-                    *self = Self::Fail
-                }
-            }
-            Self::OnlyHighIndexImp => {
-                if interceptable {
-                    *self = Self::Success {
-                        min: curr_time,
-                        max: curr_time,
-                    }
-                }
-            }
-            Self::Success { min: _, max } => {
-                if interceptable {
-                    *max = curr_time;
-                }
-            }
-        }
-    }
-
     fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::Empty, any) | (any, Self::Empty) => any,
-            (
-                Self::Success { min, max },
-                Self::Success {
-                    min: other_min,
-                    max: other_max,
-                },
-            ) => {
-                let new_min = cmp::max(min, other_min);
-                let new_max = cmp::min(max, other_max);
-                if new_min <= new_max {
-                    Self::Success {
-                        min: new_min,
-                        max: new_max,
-                    }
-                } else {
-                    Self::Fail
-                }
-            }
-            _ => Self::Fail,
+            (Self::Ticks(a), Self::Ticks(b)) => Self::Ticks(a.intersect(&b)),
         }
     }
 
+    /// Plant-phase explosions see the imp as it was at the end of the previous tick.
     pub fn shift_to_plant_intercept(&mut self) {
-        match self {
-            Intercept::Empty | Intercept::Fail | Intercept::OnlyHighIndexImp => {}
-            Intercept::Success { min, max } => {
-                *self = Intercept::Success {
-                    min: *min + 1,
-                    max: *max + 1,
-                }
-            }
+        if let Intercept::Ticks(ticks) = self {
+            ticks.shift(1);
         }
     }
 }
@@ -629,10 +751,9 @@ pub fn judge(
     let mut intercept = Intercept::Empty;
     for (explode, garg_rows) in explode_and_garg_rows {
         for garg_x in garg_x_range.to_list() {
-            // 只考虑巨人x极值得到的最早啃/冰绝对精确，但可拦区间并非绝对精确，可能存在接近边界的反例值
+            // 只考虑巨人x极值与 rnd 极值，并非对所有巨人精确
             for &garg_row in *garg_rows {
                 for rnd in [0.0, 100.0] {
-                    // rnd 单调影响y初速，只需考虑极值
                     let (new_eat, new_intercept) = judge_internal(
                         &Vec2 {
                             x: garg_x,
@@ -662,48 +783,19 @@ fn judge_internal(
     scene: &Scene,
     explode: &Explode,
 ) -> (Eat, Intercept) {
-    if garg_pos.x <= GARG_THROW_IMP_THRES {
-        return (Eat::Empty, Intercept::Empty);
-    }
-    let mut imp_velocity_y = garg_pos.x - 360. - (if scene.is_roof() { 180. } else { 0. });
-    let lowerbound = if scene.is_roof() { -140. } else { 40. };
-    if imp_velocity_y >= lowerbound {
-        if imp_velocity_y > 140. {
-            imp_velocity_y -= rnd;
-        } else if rnd != 0.0 {
-            return (Eat::Empty, Intercept::Empty);
-        }
-    } else {
-        imp_velocity_y = lowerbound;
-    }
     let imp_spawn_time =
         constants::IMP_SPAWN_TIME_OF_SLOW_CD_AT_COB_TIME[iced.clamp(0, 210) as usize];
-    let y_shift = |x: f32, roof: bool| {
-        if !roof || x >= 400. {
-            0.
-        } else {
-            (400. - x) / 4.
-        }
-    };
-    let mut imp = Imp {
-        state: ImpState::S71,
-        position: Position {
-            x: garg_pos.x - 133.,
-            y: garg_pos.y,
-            h: 88.,
-            y_shift: y_shift(garg_pos.x, scene.is_roof()),
-            row: garg_row,
-        },
-        velocity: Vec2 {
-            x: -3.,
-            y: imp_velocity_y / 3. * 0.5 * 0.05,
-        },
-        exist_time: 0,
-        chill_cd: iced - imp_spawn_time,
+    // imp_spawn_time is one less than the spawn frame, at which the garg has already decremented
+    // its chill counter; the imp inherits that value.
+    let Some(mut imp) = Imp::thrown(garg_pos, garg_row, rnd, iced - imp_spawn_time - 1, scene)
+    else {
+        return (Eat::Empty, Intercept::Empty);
     };
     let mut eat: Option<i32> = None;
     let mut iceable: Option<i32> = None;
-    let mut intercept = Intercept::Empty;
+    // hits[k]: whether the imp is hit after k updates. hits[0] stands for the low-index imp's
+    // stale rect at its spawn tick, treated as never hit.
+    let mut hits = vec![false];
     let mut tick = imp_spawn_time + 1;
     while eat.is_none() || iceable.is_none() {
         imp.exist_time += 1;
@@ -711,16 +803,10 @@ fn judge_internal(
         let eat_loop = if imp.chill_cd > 0 { 8 } else { 4 };
         match imp.state {
             ImpState::S71 => {
-                imp.velocity = imp.velocity + GRAVITY;
-                imp.position.x += imp.velocity.x;
-                let new_y_shift = y_shift(imp.position.x, scene.is_roof());
-                imp.position.h += imp.velocity.y + (new_y_shift - imp.position.y_shift);
-                imp.position.y_shift = new_y_shift;
-                if imp.position.h <= 0. {
-                    imp.position.h = 0.;
+                if imp.fly(scene.is_roof()) {
                     imp.state = ImpState::S72 {
                         countdown: constants::IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH
-                            [imp.chill_cd.clamp(0, 51) as usize],
+                            [(imp.chill_cd + 1).clamp(0, 51) as usize],
                     }
                 }
             }
@@ -737,22 +823,28 @@ fn judge_internal(
             }
             ImpState::S0 => {
                 if iceable.is_none() {
-                    iceable = Some(tick);
+                    // The low-index imp turns normal one tick later, and an ice-shroom (plant
+                    // phase) only sees the previous tick's state.
+                    iceable = Some(tick + 1);
                 }
                 if eat.is_none() && imp.exist_time % eat_loop == 0 {
                     eat = Some(tick);
                 }
             }
         }
-        intercept.update(tick, &imp.position, explode);
+        hits.push(imp.position.interceptable(explode));
         tick += 1;
     }
-    if let Intercept::Success { min: _, max } = &mut intercept {
-        if *max == tick - 1 {
-            *max = MAX_INTERCEPTION_DELAY;
-        }
+    // The tick of the high-index imp's k-th update needs both its k-th state and the low-index
+    // imp's (k-1)-th state hit. The imp no longer moves once the loop ends, so if its final state
+    // is hit, every later tick is interceptable.
+    let open = *hits.last().unwrap();
+    let mut flags = hits.windows(2).map(|w| w[0] && w[1]).collect::<Vec<bool>>();
+    if open {
+        flags.push(true);
     }
-    (Eat::new(eat, iceable), intercept)
+    let intercept = Ticks::from_flags(imp_spawn_time + 1, &flags, open);
+    (Eat::new(eat, iceable), Intercept::Ticks(intercept))
 }
 
 pub struct IceAndCobTimes {
@@ -784,6 +876,33 @@ impl IceAndCobTimes {
         })
     }
 
+    /// Ice times that `of_ice_times_and_cob_time` ignores (not after wave start, or after activation).
+    pub fn dropped_ice_times(ice_times: &[i32], cob_time: i32) -> Vec<i32> {
+        ice_times
+            .iter()
+            .filter(|&&v| v <= 0 || v > cob_time)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the last ice may still freeze the garg when it would start throwing (the tick after
+    /// activation). HitIceTrap freezes for RandRangeInt(400, 600) ticks, or (300, 400) if the garg
+    /// is already chilled; the counter is decremented in the ice tick's zombie phase and the garg
+    /// acts again in the tick it reaches 0, i.e. at ice + N - 1.
+    pub fn garg_may_be_frozen(&self) -> bool {
+        let Some(&last) = self.ice_times.last() else {
+            return false;
+        };
+        let chilled = self
+            .ice_times
+            .iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|&prev| last - prev < ICE_SLOW_TOTAL_TIME);
+        let max_freeze = if chilled { 400 } else { 600 };
+        last + max_freeze - 1 > self.cob_time + 1
+    }
+
     pub fn is_iced(&self) -> i32 {
         match (self.ice_times.last(), self.cob_time) {
             (None, _) => 0,
@@ -813,305 +932,176 @@ pub fn hit_col_matching_int_pixel(unvalidated_hit_col: f32) -> Option<f32> {
     }
 }
 
-pub fn unsafe_intercept_interval(eat: &Eat, intercept: &Intercept) -> Option<(i32, i32)> {
-    match (&eat, &intercept) {
-        (Eat::Some { eat, iceable: _ }, Intercept::Success { min, max }) if eat <= max => {
-            Some((cmp::max(*eat, *min), *max))
+/// Interceptable ticks at which the imp has already done harm (`eat` is the first harmful tick).
+pub fn unsafe_ticks(eat: &Eat, intercept: &Intercept) -> Option<Ticks> {
+    match (eat, intercept) {
+        (Eat::Some { eat, .. }, Intercept::Ticks(ticks)) => {
+            Some(ticks.at_or_after(*eat)).filter(|t| !t.is_empty())
         }
         _ => None,
     }
 }
 
-pub fn safe_intercept_interval(eat: &Eat, intercept: &Intercept) -> Option<(i32, i32)> {
-    match (&eat, &intercept) {
-        (Eat::Some { eat, iceable: _ }, Intercept::Success { min, max }) if eat > min => {
-            Some((*min, cmp::min(*eat - 1, *max)))
+/// Interceptable ticks before the imp does harm.
+pub fn safe_ticks(eat: &Eat, intercept: &Intercept) -> Option<Ticks> {
+    match (eat, intercept) {
+        (Eat::Some { eat, .. }, Intercept::Ticks(ticks)) => {
+            Some(ticks.at_or_before(*eat - 1)).filter(|t| !t.is_empty())
         }
         _ => None,
+    }
+}
+
+fn simulate_flight(garg_x: f32, rnd: f32, scene: &Scene) -> Option<Vec<f32>> {
+    let garg_row = 2;
+    let mut imp = Imp::thrown(
+        &Vec2 {
+            x: garg_x,
+            y: (scene.zombie_base_y() + (garg_row - 1) * scene.row_height()) as f32,
+        },
+        garg_row,
+        rnd,
+        0,
+        scene,
+    )?;
+    let mut xs = Vec::new();
+    loop {
+        let landed = imp.fly(scene.is_roof());
+        xs.push(imp.position.x);
+        if landed {
+            return Some(xs);
+        }
     }
 }
 
 pub fn get_imp_x(garg_x: f32, rnd: f32, scene: &Scene) -> f32 {
-    if garg_x <= GARG_THROW_IMP_THRES {
-        return 0.;
-    }
-    let mut imp_velocity_y = garg_x - 360. - (if scene.is_roof() { 180. } else { 0. });
-    let lowerbound = if scene.is_roof() { -140. } else { 40. };
-    if imp_velocity_y >= lowerbound {
-        if imp_velocity_y > 140. {
-            imp_velocity_y -= rnd;
-        }
-    } else {
-        imp_velocity_y = lowerbound;
-    }
-    let y_shift = |x: f32, roof: bool| {
-        if !roof || x >= 400. {
-            0.
-        } else {
-            (400. - x) / 4.
-        }
-    };
-    let garg_row = 2;
-    let mut imp = Imp {
-        state: ImpState::S71,
-        position: Position {
-            x: garg_x - 133.,
-            y: (scene.zombie_base_y() + (garg_row - 1) * scene.row_height()) as f32,
-            h: 88.,
-            y_shift: y_shift(garg_x, scene.is_roof()),
-            row: garg_row,
-        },
-        velocity: Vec2 {
-            x: -3.,
-            y: imp_velocity_y / 3. * 0.5 * 0.05,
-        },
-        exist_time: 0,
-        chill_cd: 0,
-    };
-    loop {
-        imp.velocity = imp.velocity + GRAVITY;
-        imp.position.x += imp.velocity.x;
-        let new_y_shift = y_shift(imp.position.x, scene.is_roof());
-        imp.position.h += imp.velocity.y + (new_y_shift - imp.position.y_shift);
-        imp.position.y_shift = new_y_shift;
-        if imp.position.h <= 0. {
-            return imp.position.x;
-        }
-    }
+    // rnd only matters when the throw distance exceeds 140; otherwise rnd = 0 is the only sample.
+    simulate_flight(garg_x, rnd, scene)
+        .or_else(|| simulate_flight(garg_x, 0., scene))
+        .map_or(0., |xs| *xs.last().unwrap())
 }
 
-/*
+#[cfg(test)]
+/// Landing x of every reachable landing frame for a garg at `garg_x` (rnd over [0, 100]). The
+/// rnd = 0 imp lands last; the x path does not depend on rnd, and every landing frame between
+/// the rnd = 100 and rnd = 0 ones is reachable.
+pub fn reachable_imp_landing_xs(garg_x: f32, scene: &Scene) -> Vec<f32> {
+    let Some(latest) = simulate_flight(garg_x, 0., scene) else {
+        return vec![];
+    };
+    let earliest_len = simulate_flight(garg_x, 100., scene).map_or(latest.len(), |xs| xs.len());
+    latest[earliest_len - 1..].to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_ground_judge() {
-        let scene = Scene::PE;
-        let explode = Explode::of_cob(&Cob::Ground { row: 1, col: 8.5 }, &scene);
-
-        let (eat, intercept) = judge_internal(
-            &Vec2 { x: 788., y: 50. },
-            1,
-            100,
-            false,
-            &scene,
-            &Explode::of_cob(&Cob::Ground { row: 1, col: 4. }, &scene),
-        );
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 265,
-                iceable: 265 // old: 267
-            }
-        );
-        assert_eq!(
-            intercept,
-            Intercept::Success {
-                min: 203,
-                max: MAX_INTERCEPTION_DELAY
-            }
-        );
-
-        let (eat, intercept) =
-            judge_internal(&Vec2 { x: 800., y: 50. }, 1, 57, false, &scene, &explode);
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 281,
-                iceable: 281 // old: 283
-            }
-        );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 134 });
-
-        let (eat, intercept) =
-            judge_internal(&Vec2 { x: 800., y: 50. }, 1, 45, false, &scene, &explode);
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 285,
-                iceable: 284 // old: 286
-            }
-        );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 133 });
-
-        let (eat, intercept) = judge(
-            &GargXRange::Ok {
-                min: 800.,
-                max: 800.,
-            },
-            &vec![(explode.clone(), &vec![1])],
-            false,
-            &scene,
-        );
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 269,
-                iceable: 297 // old: 299
-            }
-        );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 128 });
-
-        let (eat, intercept) = judge(
-            &GargXRange::Ok {
-                min: 555.,
-                max: 666.,
-            },
-            &vec![(explode.clone(), &vec![1, 2])],
-            true,
-            &scene,
-        );
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 338,
-                iceable: 389 // old: 391
-            }
-        );
-        assert_eq!(intercept, Intercept::Fail);
+    fn ticks(segments: &[(i32, Option<i32>)]) -> Ticks {
+        Ticks {
+            segments: segments.to_vec(),
+        }
     }
 
     #[test]
-    fn test_roof_judge() {
-        let scene = Scene::RE;
-        let explode = Explode::of_cob(
-            &&Cob::Roof {
-                row: 1,
-                col: 8.5,
-                cob_col: 3,
-                cob_row: 3,
-            },
-            &scene,
-        );
-        let (eat, intercept) =
-            judge_internal(&Vec2 { x: 800., y: 40. }, 1, 50, false, &scene, &explode);
+    fn ticks_from_flags_and_display() {
+        let t = Ticks::from_flags(10, &[false, true, true, false, true], false);
+        assert_eq!(t.to_string(), "11~12,14~14");
+        let t = Ticks::from_flags(10, &[true, false, true, true], true);
+        assert_eq!(t.to_string(), "10~10,12+");
         assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 237,     // old: 241
-                iceable: 237  // old: 240
-            }
+            Ticks::from_flags(10, &[false, false], false).to_string(),
+            "cannot"
         );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 167 });
-        let (eat, intercept) =
-            judge_internal(&Vec2 { x: 800., y: 40. }, 1, 70, false, &scene, &explode);
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 233,
-                iceable: 231 // old: 234
-            }
-        );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 167 });
-        let (eat, intercept) = judge(
-            &GargXRange::Ok {
-                min: 800.,
-                max: 800.,
-            },
-            &vec![(explode.clone(), &vec![1])],
-            false,
-            &scene,
-        );
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 225,
-                iceable: 253 // old: 255
-            }
-        );
-        assert_eq!(intercept, Intercept::Success { min: 107, max: 167 });
-
-        let (eat, intercept) = judge(
-            &GargXRange::Ok {
-                min: 555.,
-                max: 666.,
-            },
-            &vec![(explode.clone(), &vec![1, 2])],
-            true,
-            &scene,
-        );
-        assert_eq!(
-            eat,
-            Eat::Some {
-                eat: 346,     // old: 322
-                iceable: 355  // old: 357
-            }
-        );
-        assert_eq!(intercept, Intercept::Fail);
     }
 
     #[test]
-    fn test_min_max_walk() {
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(Vec::new()), 10);
-        assert_eq!((min, max), (20, 20));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 0);
-        assert_eq!((min, max), (0, 0));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 400);
-        assert_eq!((min, max), (0, 1));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 500);
-        assert_eq!((min, max), (0, 101));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 600);
-        assert_eq!((min, max), (1, 201));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 1999);
-        assert_eq!((min, max), (1400, 1600));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0]), 2000);
-        assert_eq!((min, max), (1402, 1602));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0, 1]), 301);
-        assert_eq!((min, max), (0, 1));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0, 1]), 501);
-        assert_eq!((min, max), (101, 201));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0, 499]), 1000);
-        assert_eq!((min, max), (102, 302));
-        let (min, max) = min_max_garg_walk_in_half_ticks(&(vec![0, 2499]), 3000);
-        assert_eq!((min, max), (2400, 2702));
+    fn ticks_intersect_shift_and_bounds() {
+        let a = ticks(&[(100, Some(120)), (130, None)]);
+        let b = ticks(&[(110, Some(135)), (140, Some(150))]);
+        assert_eq!(a.intersect(&b).to_string(), "110~120,130~135,140~150");
+        let c = ticks(&[(125, None)]);
+        assert_eq!(a.intersect(&c).to_string(), "130+");
+        let mut d = a.clone();
+        d.shift(1);
+        assert_eq!(d.to_string(), "101~121,131+");
+        assert_eq!(a.at_or_after(115).to_string(), "115~120,130+");
+        assert_eq!(a.at_or_before(131).to_string(), "100~120,130~131");
+        assert_eq!(a.at_or_before(131).last_tick(), Some(131));
+        assert_eq!(a.at_or_before(99).to_string(), "cannot");
     }
 
-    // #[test]
-    // fn get_imp_x_table() {
-    //     let x = get_imp_x(
-    //         &Vec2 {
-    //             x: 766.999,
-    //             y: 135.,
-    //         },
-    //         2,
-    //         0,
-    //         false,
-    //         false,
-    //     );
-    //     println!("{}", x);
-    //     assert_eq!(x as i32, 162);
-    //     let mut res: Vec<Vec<f32>> = vec![vec![0.; 2]; 300];
-    //     for garg_x_times_thousand in 400_000..=854_000 {
-    //         let garg_x = garg_x_times_thousand as f32 / 1000.;
-    //         let mut min_imp_x = 999;
-    //         let mut max_imp_x = 0;
-    //         for rnd in [0, 100] {
-    //             let x = get_imp_x(&Vec2 { x: garg_x, y: 135. }, 2, rnd, false, false);
-    //             if x < 1. {
-    //                 continue;
-    //             }
-    //             let int_x = x.trunc() as usize;
-    //             if int_x < min_imp_x {
-    //                 min_imp_x = int_x;
-    //             }
-    //             if int_x > max_imp_x {
-    //                 max_imp_x = int_x;
-    //             }
-    //         }
-    //         for possible_imp_x in min_imp_x..=max_imp_x {
-    //             if res[possible_imp_x][0] < 1. || garg_x < res[possible_imp_x][0] {
-    //                 res[possible_imp_x][0] = garg_x;
-    //             }
-    //             if garg_x > res[possible_imp_x][1] {
-    //                 res[possible_imp_x][1] = garg_x;
-    //             }
-    //         }
-    //     }
-    //     for i in 0..300 {
-    //         println!("{}: ({:.3},{:.3}),", i, res[i][0], res[i][1]);
-    //     }
-    //     assert!(false);
-    // }
+    #[test]
+    fn ground_hit_distances_match_known_values() {
+        // Ground hit distances 111 (DE above), 118 (PE above), 125 (same/below).
+        for garg_x in [450, 600, 700, 854] {
+            for (scene, above) in [(Scene::DE, 111), (Scene::PE, 118)] {
+                assert_eq!(
+                    hit_landing_x(&scene, None, garg_x, RelRow::Above),
+                    garg_x - above
+                );
+                assert_eq!(
+                    hit_landing_x(&scene, None, garg_x, RelRow::Same),
+                    garg_x - 125
+                );
+                assert_eq!(
+                    hit_landing_x(&scene, None, garg_x, RelRow::Below),
+                    garg_x - 125
+                );
+                assert_eq!(
+                    nohit_landing_x(&scene, None, garg_x, RelRow::Above),
+                    garg_x - above - 1
+                );
+                assert_eq!(
+                    nohit_landing_x(&scene, None, garg_x, RelRow::Same),
+                    garg_x - 125 - 1
+                );
+            }
+        }
+    }
+
+    /// Regenerates src/imp_garg_tables.rs from `reachable_imp_landing_xs` over every f32 garg x in
+    /// (400, 854]. Run with `cargo test --release -- --ignored regenerate_imp_garg_tables`.
+    #[test]
+    #[ignore]
+    fn regenerate_imp_garg_tables() {
+        use std::fmt::Write;
+        let mut out = String::from(
+            "// Generated by game::tests::regenerate_imp_garg_tables; do not edit by hand.\n\
+             // For each landing imp x (truncated), the min/max garg x over every f32 garg x in\n\
+             // (400, 854] and every reachable landing frame (rnd over [0, 100]).\n\n",
+        );
+        for (scene, name) in [(Scene::PE, ""), (Scene::RE, "_OF_ROOF")] {
+            let mut table: std::collections::BTreeMap<i32, (f32, f32)> = Default::default();
+            let mut garg_x = f32::from_bits(GARG_THROW_IMP_THRES.to_bits() + 1);
+            while garg_x <= MAX_GARG_X {
+                for x in reachable_imp_landing_xs(garg_x, &scene) {
+                    let e = table.entry(x as i32).or_insert((garg_x, garg_x));
+                    e.0 = e.0.min(garg_x);
+                    e.1 = e.1.max(garg_x);
+                }
+                garg_x = f32::from_bits(garg_x.to_bits() + 1);
+            }
+            let min = *table.keys().next().unwrap();
+            let max = *table.keys().last().unwrap();
+            assert_eq!(
+                table.len() as i32,
+                max - min + 1,
+                "{name}: imp x set has gaps"
+            );
+            writeln!(out, "pub const MIN_IMP_X{name}: i32 = {min};").unwrap();
+            writeln!(out, "pub const MAX_IMP_X{name}: i32 = {max};").unwrap();
+            writeln!(
+                out,
+                "pub const MIN_MAX_GARG_X_OF_IMP_POS{name}: [(f32, f32); (MAX_IMP_X{name} - MIN_IMP_X{name} + 1) as usize] = ["
+            )
+            .unwrap();
+            for (lo, hi) in table.values() {
+                writeln!(out, "    ({:?}, {:?}),", lo, hi).unwrap();
+            }
+            out.push_str("];\n\n");
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/imp_garg_tables.rs");
+        std::fs::write(path, out.trim_end().to_string() + "\n").unwrap();
+    }
 }
-*/

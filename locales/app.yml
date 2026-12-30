@@ -74,6 +74,12 @@ cob_time_should_be_integer:
 cob_time_should_be_non_negative:
   en: "cob time should ≥ 0"
   zh: "激活时机应≥0"
+ice_times_dropped:
+  en: "ice times %{dropped} are ignored (only 0 < ice time ≤ cob time %{cob} is modelled)."
+  zh: "忽略用冰时机%{dropped}（只支持 0 < 用冰时机 ≤ 激活时机%{cob}）."
+garg_may_be_frozen:
+  en: "the last ice at %{ice} may still freeze the gargantuar after activation at %{cob}; its throw may start later than computed."
+  zh: "最后一次用冰（%{ice}）的冰冻可能持续到激活（%{cob}）之后，巨人开始投掷的时间可能比计算结果晚。"
 delay_time_should_be_integer:
   en: "delay time should be integer"
   zh: "炮生效延时应为整数"

@@ -1,5 +1,5 @@
 use crate::game;
-use game::MAX_INTERCEPTION_DELAY;
+use game::RelRow;
 
 pub fn print_warning(msg: &str) {
     errln!("warning: {}", msg);
@@ -79,26 +79,12 @@ fn format_cobs(cob_and_garg_rows: &[(game::Cob, Vec<i32>)]) -> String {
 
 fn format_eat_and_intercept(eat: &game::Eat, intercept: &game::Intercept) -> String {
     let intercept_str = match intercept {
-        game::Intercept::Empty | game::Intercept::OnlyHighIndexImp | game::Intercept::Fail => {
-            "cannot".to_string()
-        }
-        game::Intercept::Success { min, max } => {
-            if *max == MAX_INTERCEPTION_DELAY {
-                format!("{}+", min)
-            } else {
-                format!("{}~{}", min, max)
-            }
-        }
+        game::Intercept::Empty => "cannot".to_string(),
+        game::Intercept::Ticks(ticks) => ticks.to_string(),
     };
-    let unsafe_part = match game::unsafe_intercept_interval(eat, intercept) {
+    let unsafe_part = match game::unsafe_ticks(eat, intercept) {
         None => String::new(),
-        Some((min, max)) => {
-            if max == MAX_INTERCEPTION_DELAY {
-                format!(" unsafe={}+", min)
-            } else {
-                format!(" unsafe={}~{}", min, max)
-            }
-        }
+        Some(ticks) => format!(" unsafe={}", ticks),
     };
     let eat_str = match eat {
         game::Eat::Empty => "none".to_string(),
@@ -222,45 +208,54 @@ fn fmt_x_col(x: i32) -> String {
     format!("{}(col={})", x, (x as f32) / 80.)
 }
 
-pub fn print_hit_cob_dist(scene: &game::Scene, max_garg_x: i32, cob_dist: &game::CobDist) {
+pub fn print_hit_landing_x(scene: &game::Scene, max_garg_x: i32, cob_col: Option<i32>) {
+    let hit = |rel| game::hit_landing_x(scene, cob_col, max_garg_x, rel);
+    let (above, same, below) = (hit(RelRow::Above), hit(RelRow::Same), hit(RelRow::Below));
     match scene {
         game::Scene::DE | game::Scene::PE => {
+            let same_below = same.max(below);
             outln!(
                 "hit garg_x={} same_below={} three_rows={}",
                 max_garg_x,
-                fmt_x_col(max_garg_x - cob_dist.hit_same),
-                fmt_x_col(max_garg_x - cob_dist.hit_above),
+                fmt_x_col(same_below),
+                fmt_x_col(same_below.max(above)),
             );
         }
         game::Scene::RE => {
             outln!(
                 "hit garg_x={} above={} same={} below={}",
                 max_garg_x,
-                fmt_x_col(max_garg_x - cob_dist.hit_above),
-                fmt_x_col(max_garg_x - cob_dist.hit_same),
-                fmt_x_col(max_garg_x - cob_dist.hit_below),
+                fmt_x_col(above),
+                fmt_x_col(same),
+                fmt_x_col(below),
             );
         }
     }
 }
 
-pub fn print_nohit_cob_dist(scene: &game::Scene, min_garg_x: i32, cob_dist: &game::CobDist) {
+pub fn print_nohit_landing_x(scene: &game::Scene, min_garg_x: i32, cob_col: Option<i32>) {
+    let nohit = |rel| game::nohit_landing_x(scene, cob_col, min_garg_x, rel);
+    let (above, same, below) = (
+        nohit(RelRow::Above),
+        nohit(RelRow::Same),
+        nohit(RelRow::Below),
+    );
     match scene {
         game::Scene::DE | game::Scene::PE => {
             outln!(
                 "nohit garg_x={} same_below={} above={}",
                 min_garg_x,
-                fmt_x_col(min_garg_x - cob_dist.hit_same - 1),
-                fmt_x_col(min_garg_x - cob_dist.hit_above - 1),
+                fmt_x_col(same.min(below)),
+                fmt_x_col(above),
             );
         }
         game::Scene::RE => {
             outln!(
                 "nohit garg_x={} above={} same={} below={}",
                 min_garg_x,
-                fmt_x_col(min_garg_x - cob_dist.hit_above - 1),
-                fmt_x_col(min_garg_x - cob_dist.hit_same - 1),
-                fmt_x_col(min_garg_x - cob_dist.hit_below - 1),
+                fmt_x_col(above),
+                fmt_x_col(same),
+                fmt_x_col(below),
             );
         }
     }

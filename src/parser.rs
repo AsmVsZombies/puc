@@ -5,15 +5,68 @@ use evalexpr::{eval_with_context_mut, HashMapContext, Value};
 
 const DEFAULT_SCENE: game::Scene = game::Scene::PE;
 const DEFAULT_COB_TIME: i32 = 318;
-const DEFAULT_ROOF_COB_ROW: i32 = 3;
 
 enum EvalError {
     Eval(String),
     Type(String),
 }
 
+/// Rewrites integer literals as float literals so that `/` is a float division (`9-1/16` is
+/// 8.9375). Identifiers containing digits and literals that already have a fraction or an exponent
+/// are left alone.
+fn floatify_int_literals(expr: &str) -> String {
+    let chars = expr.chars().collect::<Vec<char>>();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(expr.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if !c.is_ascii_digit() || (i > 0 && (is_word(chars[i - 1]) || chars[i - 1] == '.')) {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        let mut is_float = false;
+        if i < chars.len() && chars[i] == '.' {
+            is_float = true;
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+            let mut j = i + 1;
+            if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
+                j += 1;
+            }
+            if j < chars.len() && chars[j].is_ascii_digit() {
+                is_float = true;
+                i = j;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+        }
+        out.extend(&chars[start..i]);
+        let followed_by_word = i < chars.len() && is_word(chars[i]);
+        if !is_float && !followed_by_word {
+            out.push_str(".0");
+        }
+    }
+    out
+}
+
+fn eval(expr: &str, ctx: &mut HashMapContext) -> Result<Value, EvalError> {
+    eval_with_context_mut(&floatify_int_literals(expr), ctx)
+        .map_err(|e| EvalError::Eval(e.to_string()))
+}
+
 fn eval_as_i32(expr: &str, ctx: &mut HashMapContext) -> Result<i32, EvalError> {
-    match eval_with_context_mut(expr, ctx) {
+    match eval(expr, ctx) {
         Ok(Value::Int(v)) => i32::try_from(v).map_err(|_| EvalError::Type(v.to_string())),
         Ok(Value::Float(f)) => {
             let r = f.round();
@@ -24,16 +77,16 @@ fn eval_as_i32(expr: &str, ctx: &mut HashMapContext) -> Result<i32, EvalError> {
             }
         }
         Ok(v) => Err(EvalError::Type(v.to_string())),
-        Err(e) => Err(EvalError::Eval(e.to_string())),
+        Err(e) => Err(e),
     }
 }
 
 fn eval_as_f32(expr: &str, ctx: &mut HashMapContext) -> Result<f32, EvalError> {
-    match eval_with_context_mut(expr, ctx) {
+    match eval(expr, ctx) {
         Ok(Value::Int(v)) => Ok(v as f32),
         Ok(Value::Float(f)) => Ok(f as f32),
         Ok(v) => Err(EvalError::Type(v.to_string())),
-        Err(e) => Err(EvalError::Eval(e.to_string())),
+        Err(e) => Err(e),
     }
 }
 
@@ -119,6 +172,14 @@ impl Parser {
                     ) else {
                         return ParseResult::Err;
                     };
+                    let dropped = game::IceAndCobTimes::dropped_ice_times(&ice_times, cob_time);
+                    if !dropped.is_empty() {
+                        printer::print_warning(&t!(
+                            "ice_times_dropped",
+                            dropped = format!("{:?}", dropped),
+                            cob = cob_time
+                        ));
+                    }
                     match game::IceAndCobTimes::of_ice_times_and_cob_time(&ice_times, cob_time) {
                         Err(err) => {
                             printer::print_error(err.as_str());
@@ -130,6 +191,13 @@ impl Parser {
                                 ParseResult::Err
                             }
                             Ok((min_x, max_x)) => {
+                                if ice_and_cob_times.garg_may_be_frozen() {
+                                    printer::print_warning(&t!(
+                                        "garg_may_be_frozen",
+                                        ice = ice_and_cob_times.ice_times.last().unwrap(),
+                                        cob = cob_time
+                                    ));
+                                }
                                 self.ice_and_cob_times = ice_and_cob_times;
                                 self.min_max_garg_x = (min_x, max_x);
                                 ParseResult::Ok
@@ -284,7 +352,6 @@ impl Parser {
                                     row: hit_row,
                                     col: hit_col,
                                     cob_col,
-                                    cob_row: DEFAULT_ROOF_COB_ROW,
                                 };
                                 (
                                     vec![(cob.clone(), garg_rows.clone())],
@@ -320,7 +387,6 @@ impl Parser {
                                                     row: *hit_row,
                                                     col: hit_col,
                                                     cob_col,
-                                                    cob_row: DEFAULT_ROOF_COB_ROW,
                                                 },
                                                 garg_rows.clone(),
                                             )
@@ -469,9 +535,9 @@ impl Parser {
     pub fn parse_hit_or_nohit(&mut self, input: &str) -> ParseResult {
         match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
             ["hit", extra_args @ ..] | ["nohit", extra_args @ ..] => {
-                let (min_max_garg_x, cob_dist) = if !self.scene.is_roof() {
+                let (min_max_garg_x, cob_col) = if !self.scene.is_roof() {
                     match extra_args {
-                        [] => (self.min_max_garg_x, self.scene.cob_dist(None)),
+                        [] => (self.min_max_garg_x, None),
                         [delay_time] => {
                             let Ok(delay_time) =
                                 Parser::parse_delay_time(delay_time, &mut self.eval_context)
@@ -497,7 +563,7 @@ impl Parser {
                                                 &ice_and_cob_times,
                                                 (min_garg_x, max_garg_x),
                                             );
-                                            ((min_garg_x, max_garg_x), self.scene.cob_dist(None))
+                                            ((min_garg_x, max_garg_x), None)
                                         }
                                     }
                                 }
@@ -520,7 +586,7 @@ impl Parser {
                             else {
                                 return ParseResult::Err;
                             };
-                            (self.min_max_garg_x, self.scene.cob_dist(Some(cob_col)))
+                            (self.min_max_garg_x, Some(cob_col))
                         }
                         [cob_col, delay_time] => {
                             let (Ok(delay_time), Ok(cob_col)) = (
@@ -548,10 +614,7 @@ impl Parser {
                                                 &ice_and_cob_times,
                                                 (min_garg_x, max_garg_x),
                                             );
-                                            (
-                                                (min_garg_x, max_garg_x),
-                                                self.scene.cob_dist(Some(cob_col)),
-                                            )
+                                            ((min_garg_x, max_garg_x), Some(cob_col))
                                         }
                                     }
                                 }
@@ -564,9 +627,9 @@ impl Parser {
                     }
                 };
                 if input.starts_with("hit") {
-                    printer::print_hit_cob_dist(&self.scene, min_max_garg_x.1 as i32, cob_dist)
+                    printer::print_hit_landing_x(&self.scene, min_max_garg_x.1 as i32, cob_col)
                 } else if input.starts_with("nohit") {
-                    printer::print_nohit_cob_dist(&self.scene, min_max_garg_x.0 as i32, cob_dist);
+                    printer::print_nohit_landing_x(&self.scene, min_max_garg_x.0 as i32, cob_col);
                 };
                 ParseResult::Ok
             }
@@ -682,7 +745,6 @@ impl Parser {
                                             row: hit_row,
                                             col: v as f32 / 80.,
                                             cob_col,
-                                            cob_row: DEFAULT_ROOF_COB_ROW,
                                         })
                                         .collect::<Vec<game::Cob>>(),
                                     garg_rows,
@@ -716,27 +778,27 @@ impl Parser {
                         ice_flag,
                         &self.scene,
                     );
-                    match (
-                        max_delay,
-                        game::safe_intercept_interval(&new_eat, &new_intercept),
-                    ) {
+                    let new_max = game::safe_ticks(&new_eat, &new_intercept)
+                        .and_then(|safe| safe.last_tick());
+                    match (max_delay, new_max) {
                         (_, None) => {}
-                        (None, Some((_, new_max))) => {
+                        (None, Some(new_max)) => {
                             max_delay = Some(new_max);
                             cob_cols = vec![cob.col()];
                             eat = new_eat;
                             intercept = new_intercept;
                         }
-                        (Some(prev_max), Some((_, new_max))) => match new_max.cmp(&prev_max) {
+                        (Some(prev_max), Some(new_max)) => match new_max.cmp(&prev_max) {
                             std::cmp::Ordering::Greater => {
                                 max_delay = Some(new_max);
                                 cob_cols = vec![cob.col()];
                                 eat = new_eat;
                                 intercept = new_intercept;
                             }
-                            _ => {
+                            std::cmp::Ordering::Equal => {
                                 cob_cols.push(cob.col());
                             }
+                            std::cmp::Ordering::Less => {}
                         },
                     };
                 }
