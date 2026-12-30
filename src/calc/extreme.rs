@@ -86,8 +86,7 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32]) -> Result<(), String> {
                 ));
             }
             Speed::Fast => {
-                line.push_str(&format!(" just_safe={}", fmt_col((c - 126.0) / 80.0)));
-                // 正好不伤
+                line.push_str(&format!(" just_safe={}", fmt_col((c - 126.0) / 80.0))); // 正好不伤
             }
         }
     }

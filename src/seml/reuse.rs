@@ -38,10 +38,7 @@ pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
     for (i, wave) in parsed.config.waves.iter().enumerate() {
         let wave_num = (i + 1) as i32;
         for action in &wave.actions {
-            if let Action::Cob {
-                time, positions, ..
-            } = action
-            {
+            if let Action::Cob { time, positions, .. } = action {
                 for _ in 0..positions.len() {
                     base.push(Shot {
                         wave: wave_num,

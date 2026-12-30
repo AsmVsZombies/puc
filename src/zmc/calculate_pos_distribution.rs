@@ -171,7 +171,7 @@ fn calculate_constant(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDis
     for i in 0..880 {
         result.dist[i] = contrib[i..min(i + spawn_span as usize, 880)].iter().sum();
     }
-    result
+    return result;
 }
 
 fn prob_between(l: f64, r: f64) -> f64 {
@@ -208,11 +208,11 @@ fn calculate_dancecheat(data: &ZombieData, ice_times: &[i64], time: i64) -> PosD
     for i in 0..880 {
         dist[i] = contrib[i..min(i + spawn_span as usize, 880)].iter().sum();
     }
-    PosDistribution {
-        dist,
+    return PosDistribution {
+        dist: dist,
         min: dist.iter().position(|&x| x > 1e-9).unwrap() as f64,
         max: 880.0 - 1.0 / 16384.0 - dist.iter().rev().position(|&x| x > 1e-9).unwrap() as f64,
-    }
+    };
 }
 
 // 返回分母 <=n 且在 (l, r) 之间的所有分数，外加 l 和 r
@@ -239,11 +239,11 @@ fn fraction_between(n: i64, l: Num, r: Num) -> Vec<Num> {
     }
     result.push(r);
     result.sort_unstable();
-    result
+    return result;
 }
 
 // arr[x0] + arr[x0 + k] + ... + arr[x0 + (n - 1) * k]
-fn total_shift(arr: &[Num], n: i64, k: Num, x0: Num) -> Num {
+fn total_shift(arr: &Vec<Num>, n: i64, k: Num, x0: Num) -> Num {
     let n = Num::new(n, 1);
     let mut result = Num::new(0, 1);
     let first = x0.floor().to_integer();
@@ -254,7 +254,7 @@ fn total_shift(arr: &[Num], n: i64, k: Num, x0: Num) -> Num {
         result += arr[i as usize % arr.len()] * (next - cur);
         cur = next;
     }
-    result + arr[last as usize % arr.len()] * (n - cur)
+    return result + arr[last as usize % arr.len()] * (n - cur);
 }
 
 fn calculate_animation(
@@ -431,7 +431,7 @@ fn calculate_animation(
     for i in 0..880 {
         result.dist[i] = contrib[i..min(i + spawn_span, 880)].iter().sum();
     }
-    result
+    return result;
 }
 
 fn calculate_regular(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
@@ -448,7 +448,7 @@ fn calculate_regular(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDist
     for i in 0..880 {
         result.dist[i] = (dist_a.dist[i] + dist_b.dist[i]) / 2.0;
     }
-    result
+    return result;
 }
 
 fn calculate_dancing(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
@@ -475,7 +475,7 @@ fn calculate_dancing(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDist
             result.dist[i] += d.dist[i] * multiplier as f64 / 12.0;
         }
     }
-    result
+    return result;
 }
 
 fn calculate_zomboni(data: &ZombieData, _ice_times: &[i64], time: i64) -> PosDistribution {
@@ -493,7 +493,7 @@ fn calculate_zomboni(data: &ZombieData, _ice_times: &[i64], time: i64) -> PosDis
         result.min = f64::min(result.min, pos);
         result.max = f64::max(result.max, pos);
     }
-    result
+    return result;
 }
 
 pub fn calculate_pos_distribution(

@@ -803,10 +803,7 @@ impl Parser {
                                     return ParseResult::Err;
                                 }
                                 Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
+                                    printer::print_error_with_input(&t!("imp_x_should_be_integer"), &v);
                                     return ParseResult::Err;
                                 }
                             };
@@ -814,11 +811,7 @@ impl Parser {
                                 constants::min_max_garg_pos_of_imp_x_by_scene(imp_x, is_roof)
                             else {
                                 printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
+                                    &t!("imp_x_should_be_in_range", min = min_valid_imp_x, max = max_valid_imp_x),
                                     imp_x.to_string().as_str(),
                                 );
                                 return ParseResult::Err;
@@ -838,10 +831,7 @@ impl Parser {
                                     return ParseResult::Err;
                                 }
                                 Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
+                                    printer::print_error_with_input(&t!("imp_x_should_be_integer"), &v);
                                     return ParseResult::Err;
                                 }
                             };
@@ -852,10 +842,7 @@ impl Parser {
                                     return ParseResult::Err;
                                 }
                                 Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
+                                    printer::print_error_with_input(&t!("imp_x_should_be_integer"), &v);
                                     return ParseResult::Err;
                                 }
                             };
@@ -868,11 +855,7 @@ impl Parser {
                             let clamped_max_imp_x = max_imp_x.min(max_valid_imp_x);
                             if clamped_min_imp_x > clamped_max_imp_x {
                                 printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
+                                    &t!("imp_x_should_be_in_range", min = min_valid_imp_x, max = max_valid_imp_x),
                                     imp_x,
                                 );
                                 return ParseResult::Err;
@@ -885,11 +868,7 @@ impl Parser {
                                 )
                             else {
                                 printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
+                                    &t!("imp_x_should_be_in_range", min = min_valid_imp_x, max = max_valid_imp_x),
                                     imp_x,
                                 );
                                 return ParseResult::Err;
@@ -1009,10 +988,7 @@ impl Parser {
             }
             Ok(hit_row) if !(valid_hit_rows.contains(&hit_row)) => {
                 printer::print_error_with_input(
-                    &t!(
-                        "hit_row_out_of_range",
-                        range = format!("{:?}", valid_hit_rows)
-                    ),
+                    &t!("hit_row_out_of_range", range = format!("{:?}", valid_hit_rows)),
                     hit_row.to_string().as_str(),
                 );
                 Err(())
@@ -1041,11 +1017,9 @@ impl Parser {
             Ok(hit_col) => match game::hit_col_matching_int_pixel(hit_col) {
                 None => Ok(hit_col),
                 Some(corrected_hit_col) => {
-                    printer::print_warning(&t!(
-                        "hit_col_times_eighty_not_integer",
-                        col = hit_col,
-                        corrected = corrected_hit_col
-                    ));
+                    printer::print_warning(
+                        &t!("hit_col_times_eighty_not_integer", col = hit_col, corrected = corrected_hit_col),
+                    );
                     Ok(corrected_hit_col)
                 }
             },
@@ -1134,10 +1108,7 @@ impl Parser {
             }
             Ok(doom_row) if !(valid_doom_rows.contains(&doom_row)) => {
                 printer::print_error_with_input(
-                    &t!(
-                        "doom_row_out_of_range",
-                        range = format!("{:?}", valid_doom_rows)
-                    ),
+                    &t!("doom_row_out_of_range", range = format!("{:?}", valid_doom_rows)),
                     doom_row.to_string().as_str(),
                 );
                 Err(())
@@ -1234,10 +1205,7 @@ impl Parser {
                     .collect::<Vec<i32>>();
                 if filtered_garg_rows.is_empty() {
                     printer::print_error_with_input(
-                        &t!(
-                            "garg_rows_all_out_of_range",
-                            range = format!("{:?}", valid_garg_rows)
-                        ),
+                        &t!("garg_rows_all_out_of_range", range = format!("{:?}", valid_garg_rows)),
                         format!("{:?}", garg_rows).as_str(),
                     );
                     Err(())
@@ -1289,20 +1257,14 @@ impl Parser {
                     }
                     (Ok(min_garg_x), _) if min_garg_x <= game::MIN_GARG_X => {
                         printer::print_error_with_input(
-                            &t!(
-                                "min_garg_x_should_be_larger_than_lower_bound",
-                                bound = game::MIN_GARG_X
-                            ),
+                            &t!("min_garg_x_should_be_larger_than_lower_bound", bound = game::MIN_GARG_X),
                             format!("{}", min_garg_x).as_str(),
                         );
                         Err(())
                     }
                     (_, Ok(max_garg_x)) if max_garg_x > game::MAX_GARG_X => {
                         printer::print_error_with_input(
-                            &t!(
-                                "max_garg_x_should_be_smaller_than_upper_bound",
-                                bound = game::MAX_GARG_X
-                            ),
+                            &t!("max_garg_x_should_be_smaller_than_upper_bound", bound = game::MAX_GARG_X),
                             format!("{}", max_garg_x).as_str(),
                         );
                         Err(())

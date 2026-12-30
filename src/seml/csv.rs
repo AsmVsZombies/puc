@@ -57,10 +57,7 @@ fn format_mean_std(mean: f64, sd: f64, suffix: &str, fallback_precision: i32) ->
     }
     let mean_rounded = round_to(mean, decimals);
     let p = decimals.max(0) as usize;
-    format!(
-        "{:.*}{}±{:.*}{}",
-        p, mean_rounded, suffix, p, sd_rounded, suffix
-    )
+    format!("{:.*}{}±{:.*}{}", p, mean_rounded, suffix, p, sd_rounded, suffix)
 }
 
 /// `vendor/common/test.h::sample_standard_error`.
@@ -272,7 +269,10 @@ pub fn pos(v: &Value, p: &Params) -> String {
             let total = i(st, "totalCount");
             let in_range = if time_mode {
                 let arrived = i(st, "arrivedCount");
-                arrived > 0 && total > 0 && key >= i(st, "minTick") && key <= i(st, "maxTick")
+                arrived > 0
+                    && total > 0
+                    && key >= i(st, "minTick")
+                    && key <= i(st, "maxTick")
             } else {
                 let alive = i(st, "aliveCount");
                 let min = f(st, "minX").map(|x| x as i64);
@@ -352,10 +352,7 @@ pub fn smash(v: &Value, scene: &str, p: &Params) -> String {
     // 总和 row.
     s.push_str("总和,");
     for sm in summary {
-        s.push_str(&fmt_rate(
-            i(sm, "smashedGargCount"),
-            i(sm, "totalGargCount"),
-        ));
+        s.push_str(&fmt_rate(i(sm, "smashedGargCount"), i(sm, "totalGargCount")));
         s.push(',');
     }
     s.push('\n');
@@ -559,8 +556,8 @@ pub fn explode(v: &Value, p: &Params) -> String {
                 let idx = (tick - start) as usize;
                 let li = &infos[idx];
                 let sq = sqs.get(idx);
-                let explode =
-                    (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64 * 300.0;
+                let explode = (i(li, "fromUpper") + i(li, "fromSame") + i(li, "fromLower")) as f64
+                    * 300.0;
                 let hp = i(li, "hpLoss") as f64;
                 let r = repeat as f64;
                 loss.push(Some((explode + hp) / r));
@@ -615,9 +612,18 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         .map(|h| h.as_array().map(|a| a.len()).unwrap_or(0))
         .max()
         .unwrap_or(0);
-    let max_row_count = cols.iter().map(|c| arr(c, "rows").len()).max().unwrap_or(0);
+    let max_row_count = cols
+        .iter()
+        .map(|c| arr(c, "rows").len())
+        .max()
+        .unwrap_or(0);
 
-    let require: BTreeSet<i32> = p.require.clone().unwrap_or_default().into_iter().collect();
+    let require: BTreeSet<i32> = p
+        .require
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let ban: BTreeSet<i32> = p.ban.clone().unwrap_or_default().into_iter().collect();
 
     let mut s = String::new();
@@ -629,11 +635,7 @@ pub fn refresh(v: &Value, p: &Params) -> String {
         if huge { "旗帜波" } else { "普通波" },
         if activate { "激活" } else { "分离" },
         dance_str,
-        if natural {
-            "自然出怪"
-        } else {
-            "均匀出怪"
-        },
+        if natural { "自然出怪" } else { "均匀出怪" },
     ));
     s.push_str(&format!(
         "必出类型: {}\n",

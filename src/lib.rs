@@ -11,7 +11,6 @@ i18n!("locales", fallback = "zh");
 
 pub mod calc;
 mod constants;
-pub mod docs;
 mod game;
 #[cfg(feature = "mcp")]
 pub mod mcp;

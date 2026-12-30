@@ -1,4 +1,4 @@
-use clap::{Parser as ClapParser, Subcommand, ValueEnum};
+use clap::{Parser as ClapParser, Subcommand};
 use puc::calc::{self, ExplodeKind, SceneArg, Wave};
 use puc::parser;
 use puc::seml::{self, SemlType};
@@ -13,12 +13,6 @@ struct Cli {
     lang: Option<String>,
     #[command(subcommand)]
     command: Command,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum DocTopic {
-    Seml,
-    Intercept,
 }
 
 /// Resolve the output locale: `--lang` flag > `PUC_LANG` env > default "zh".
@@ -36,14 +30,14 @@ fn resolve_locale(flag: Option<&str>) -> &'static str {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 运行拦截指令（分号分隔可串联）；完整语法：puc docs intercept
+    /// 运行拦截指令（分号分隔可串联）
     Intercept {
         /// 指令字符串，例如 "pe; wave 1 400 800; delay 8.8"
         command: String,
     },
-    /// 落点计算器：给定爆炸生效时机计算各相对行的全伤落点；不可全伤时各落点显示 —
+    /// 落点计算器：给定开火时机，对每种僵尸类型计算收上/本/下行的落点列范围
     Coord {
-        /// 炮或毁灭菇的爆炸生效时机 (cs)
+        /// 开火时机 (cs)
         time: i32,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
@@ -51,22 +45,17 @@ enum Command {
         kind: ExplodeKind,
         #[arg(long, value_enum, default_value_t = SceneArg::Pe)]
         scene: SceneArg,
-        /// 屋顶炮尾列 (1..=8)，--scene re --kind cob 时必填；doom 不需要
+        /// 屋顶炮尾列 (1..=8)，--scene re 时必填
         #[arg(long)]
         roof_tail: Option<i32>,
         /// 覆盖僵尸 x 范围："x" 或 "min,max"
         #[arg(long)]
         x: Option<String>,
-        /// 筛选指定僵尸键，逗号分隔；未知键静默忽略
-        ///
-        /// 有效键：regular,regular_dc_fast,regular_dc_slow,pole,newspaper,door,
-        /// football,dancing,snorkel,zomboni,dolphin,jack,balloon,digger,pogo,
-        /// ladder,catapult,gargantuar,flag,duck,duck_dc_fast,duck_dc_slow,
-        /// snorkel_ashore,digger_reverse,duck_flag,dolphin_swim,balloon_ground,pogo_walk
+        /// 筛选指定僵尸键，逗号分隔
         #[arg(long)]
         zombies: Option<String>,
     },
-    /// 时机计算器：给定固定炮/核落点，计算可全伤各行整批僵尸的爆炸生效时机窗口。
+    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的开火时机窗口。
     Time {
         #[arg(value_enum)]
         scene: SceneArg,
@@ -78,15 +67,8 @@ enum Command {
         col: f64,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
-        /// 屋顶炮尾列 (1..=8)，scene=re 且 kind=cob 时必填；doom 不需要
         #[arg(long)]
         roof_tail: Option<i32>,
-        /// 筛选指定僵尸键，逗号分隔；未知键静默忽略
-        ///
-        /// 有效键：regular,regular_dc_fast,regular_dc_slow,pole,newspaper,door,
-        /// football,dancing,snorkel,zomboni,dolphin,jack,balloon,digger,pogo,
-        /// ladder,catapult,gargantuar,flag,duck,duck_dc_fast,duck_dc_slow,
-        /// snorkel_ashore,digger_reverse,duck_flag,dolphin_swim,balloon_ground,pogo_walk
         #[arg(long)]
         zombies: Option<String>,
     },
@@ -104,7 +86,7 @@ enum Command {
         /// 行走时间 (cs)；多个值表示多段行走时间
         walk: Vec<i32>,
     },
-    /// SEML 模拟与用炮复用；新建/修改建议 --strict；完整语法：puc docs seml
+    /// seml: 解析 seml 文件并运行对应模拟器, 输出整洁表格 (reuse 为用炮复用计算)
     Seml {
         /// 测试类型 (pos/smash/explode/refresh/pogo/survive/reuse)
         #[arg(value_enum)]
@@ -117,8 +99,8 @@ enum Command {
         /// 严格模式：遇到无法识别的头部行时报错而非跳过
         #[arg(long)]
         strict: bool,
-        /// 同时将 CSV 导出到 TARGET（文件路径，或已存在目录则使用默认
-        /// "<stem> (timestamp) .csv" 名；reuse 忽略）。默认关闭。
+        /// 同时将 CSV 导出到 TARGET（文件路径，或目录则使用默认
+        /// "<stem> (timestamp).csv" 名）。默认关闭。
         #[arg(long, value_name = "TARGET")]
         csv: Option<PathBuf>,
     },
@@ -126,31 +108,12 @@ enum Command {
     Ipp {
         /// 热过渡时机 (cs)
         transition: i32,
-        /// 加速波波长 (cs)。省略则跳过炸虚落点计算；使用 --find 时必填。
+        /// 加速波波长 (cs)。省略则跳过炸虚落点计算。
         #[arg(long)]
         wave_len: Option<i32>,
         /// 用冰时机 (cs)
         #[arg(long, default_value_t = 1)]
         ice: i32,
-        /// 从给定时机起检查连续 300 个时机；需要 --wave-len：back2/back3/front2/front3
-        #[arg(long, value_enum)]
-        find: Option<calc::ipp::FindTarget>,
-    },
-    /// 无冰分离：在 0..=600cs 内计算不伤巨人时全收快速僵尸的最早时机
-    Separate {
-        #[arg(long, value_enum, default_value_t = SceneArg::Pe)]
-        scene: SceneArg,
-        /// 屋顶炮尾列 (1..=8)，--scene re 时必填
-        #[arg(long)]
-        roof_tail: Option<i32>,
-        /// 筛选键，逗号分隔：football,dancing,snorkel,dolphin,jack,digger,pogo,ladder,catapult；前院不含水路类型，屋顶仅 football,jack,pogo,ladder,catapult
-        #[arg(long)]
-        zombies: Option<String>,
-    },
-    /// 输出编译进 puc 的离线文档
-    Docs {
-        #[arg(value_enum)]
-        topic: DocTopic,
     },
     /// 运行 MCP（模型上下文协议）stdio 服务器，将以上每个子命令暴露为工具。
     #[cfg(feature = "mcp")]
@@ -192,7 +155,10 @@ fn run_calc(command: Command) -> Result<(), String> {
             zombies,
         } => calc::time::run(scene, kind, row, col, wave, roof_tail, zombies.as_deref()),
         Command::Extreme {
-            slow, r#type, walk, ..
+            slow,
+            r#type,
+            walk,
+            ..
         } => {
             let speed = if slow {
                 calc::extreme::Speed::Slow
@@ -205,23 +171,7 @@ fn run_calc(command: Command) -> Result<(), String> {
             transition,
             wave_len,
             ice,
-            find,
-        } => calc::ipp::run(transition, wave_len, ice, find),
-        Command::Separate {
-            scene,
-            roof_tail,
-            zombies,
-        } => calc::separate::run(scene, roof_tail, zombies.as_deref()),
-        Command::Docs { topic } => {
-            print!(
-                "{}",
-                match topic {
-                    DocTopic::Seml => puc::docs::SEML,
-                    DocTopic::Intercept => puc::docs::INTERCEPT,
-                }
-            );
-            Ok(())
-        }
+        } => calc::ipp::run(transition, wave_len, ice),
         Command::Seml {
             r#type,
             file,

@@ -1,4 +1,4 @@
-//! Calculators ported from 万能表 (universal table): coord, time, extreme, ipp, separate.
+//! Calculators ported from 万能表 (universal table): coord, time, extreme, ipp.
 //! Each sheet is lookups over the `tables` position data plus geometry; we reproduce the
 //! cell arithmetic directly. Functions print an aligned table to stdout and return
 //! `Result<(), String>` (the `Err` message is printed as `error: ...` by `main`).
@@ -6,7 +6,6 @@
 pub mod coord;
 pub mod extreme;
 pub mod ipp;
-pub mod separate;
 pub mod time;
 
 use crate::tables::{FlagMode, Variant};
