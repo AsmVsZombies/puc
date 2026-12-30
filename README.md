@@ -29,10 +29,11 @@ codex mcp add puc "C:\path\to\puc" mcp-server
 
 ```sh
 puc intercept "pe; wave 1 400 800; delay 8.8"
-# delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=445
+# delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=446
 ```
 
 完整语法：`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
+与原版游戏相比的简化假设：[doc/intercept-assumptions.md](doc/intercept-assumptions.md)。
 
 ### `puc coord`: 落点计算器
 
