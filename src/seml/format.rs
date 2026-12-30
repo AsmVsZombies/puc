@@ -5,6 +5,7 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::parser::max_rows;
 use super::stats::{edge_bound, sample_standard_error, Round};
 use super::types::Params;
 use super::zombie;
@@ -53,16 +54,22 @@ pub(super) fn no_neg_zero(v: f64, dp: i32) -> f64 {
 /// `n` is the number of independent units behind the estimate; with `std:`
 /// on, an estimate of exactly 0% or 100% shows its exact-95%-interval end.
 fn fmt_pct(mean: f64, se: f64, n: i64, show_std: bool) -> String {
+    fmt_pct_dp(mean, se, n, show_std, 2)
+}
+
+/// [`fmt_pct`] with `dp` decimal places.
+fn fmt_pct_dp(mean: f64, se: f64, n: i64, show_std: bool, dp: i32) -> String {
     if show_std {
-        if let Some(b) = edge_bound(mean, 100.0, n, Round::Decimals(2)) {
+        if let Some(b) = edge_bound(mean, 100.0, n, Round::Decimals(dp)) {
             return format!("{}%", b);
         }
     }
-    let mean = no_neg_zero(mean, 2);
+    let p = dp as usize;
+    let mean = no_neg_zero(mean, dp);
     if show_std {
-        format!("{:.2}±{:.2}%", mean, no_neg_zero(se, 2))
+        format!("{:.*}±{:.*}%", p, mean, p, no_neg_zero(se, dp))
     } else {
-        format!("{:.2}%", mean)
+        format!("{:.*}%", p, mean)
     }
 }
 
@@ -249,7 +256,7 @@ fn print_pos_cumulative(time_mode: bool, columns: &[Value], stats: &[Value], sho
 
 // --- smash ------------------------------------------------------------------
 
-pub fn smash(v: &Value, p: &Params, compact: bool) {
+pub fn smash(v: &Value, scene: &str, p: &Params, compact: bool) {
     let protect = arr(v, "protectPositions");
     let action_infos = arr(v, "actionInfos");
     let summary = arr(v, "summary");
@@ -286,7 +293,7 @@ pub fn smash(v: &Value, p: &Params, compact: bool) {
         "wave",
         t!("seml_smash_rate"),
         t!("seml_smash_over_total"),
-        t!("seml_by_row")
+        t!("seml_by_row", max = max_rows(scene))
     );
     for s in summary {
         let wave = i(s, "wave");
@@ -295,6 +302,7 @@ pub fn smash(v: &Value, p: &Params, compact: bool) {
         let (mean, se) = rate_pct(smashed, total);
         let by_row: Vec<String> = arr(s, "smashedByRow")
             .iter()
+            .take(max_rows(scene) as usize)
             .map(|x| x.as_i64().unwrap_or(0).to_string())
             .collect();
         outln!(
@@ -547,7 +555,7 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     // Per-wave column header (w1, w6, …) plus the 总计 (total) column.
     let mut head = format!("  {:<16}", "");
     for col in cols {
-        head.push_str(&format!("{:<12}", format!("w{}", i(col, "waveNum"))));
+        head.push_str(&format!("{:<15}", format!("w{}", i(col, "waveNum"))));
     }
     head.push_str(&t!("seml_refresh_total"));
     outln!("{}", head);
@@ -559,7 +567,7 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
     {
         let mut desc = format!("  {:<16}", "");
         for h in headers {
-            desc.push_str(&format!("{:<12}", header_descs(h).join(" ")));
+            desc.push_str(&format!("{:<15}", header_descs(h).join(" ")));
         }
         outln!("{}", desc);
     }
@@ -570,9 +578,15 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
         let mean = f(col, "averageAccidentRate").unwrap_or(0.0) * 100.0;
         let se = f(col, "averageAccidentRateSe").unwrap_or(0.0) * 100.0;
         let n = i(col, "averageAccidentRateCount");
-        line.push_str(&format!("{:<12}", fmt_pct(mean, se, n, show_std)));
+        line.push_str(&format!("{:<15}", fmt_pct_dp(mean, se, n, show_std, 3)));
     }
-    line.push_str(&fmt_pct(total_avg.0, total_avg.1, total_avg.2, show_std));
+    line.push_str(&fmt_pct_dp(
+        total_avg.0,
+        total_avg.1,
+        total_avg.2,
+        show_std,
+        3,
+    ));
     outln!("{}", line);
 
     if compact {
@@ -598,16 +612,16 @@ pub fn refresh(v: &Value, p: &Params, compact: bool) {
         for cell in &comp.cells {
             match cell {
                 Some((m, se, n)) => {
-                    line.push_str(&format!("{:<12}", fmt_pct(*m, *se, *n, show_std)))
+                    line.push_str(&format!("{:<15}", fmt_pct_dp(*m, *se, *n, show_std, 3)))
                 }
-                None => line.push_str(&format!("{:<12}", "—")),
+                None => line.push_str(&format!("{:<15}", "—")),
             }
         }
         let (tm, tse, tn) = total_rows
             .get(&comp.key)
             .copied()
             .expect("refresh total row missing for composition");
-        line.push_str(&fmt_pct(tm, tse, tn, show_std));
+        line.push_str(&fmt_pct_dp(tm, tse, tn, show_std, 3));
         outln!("{}", line);
     }
 }

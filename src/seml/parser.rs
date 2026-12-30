@@ -39,7 +39,7 @@ fn e(line_num: usize, msg: &str, src: &str) -> String {
     }
 }
 
-fn max_rows(scene: &str) -> i32 {
+pub(super) fn max_rows(scene: &str) -> i32 {
     if scene == "FE" {
         6
     } else {

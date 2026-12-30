@@ -171,7 +171,12 @@ pub fn run_text(
 
     match kind {
         SemlType::Pos => format::pos(&value, &parsed.params, compact),
-        SemlType::Smash => format::smash(&value, &parsed.params, compact),
+        SemlType::Smash => format::smash(
+            &value,
+            &parsed.config.setting.scene,
+            &parsed.params,
+            compact,
+        ),
         SemlType::Explode => format::explode(&value, &parsed.params, compact),
         SemlType::Refresh => format::refresh(&value, &parsed.params, compact),
         SemlType::Pogo => format::pogo(&value, &parsed.params, compact),

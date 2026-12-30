@@ -321,8 +321,8 @@ seml_smash_over_total:
   en: "smash/total"
   zh: "砸/总"
 seml_by_row:
-  en: "by row (1..6)"
-  zh: "分行 (1..6)"
+  en: "by row (1..%{max})"
+  zh: "分行 (1..%{max})"
 seml_by_effective_ops:
   en: "by effective ops:"
   zh: "按有效操作:"
