@@ -1,6 +1,9 @@
 use crate::constants;
 use std::{cmp, ops::Add};
 
+mod batch;
+pub use batch::ImpBatch;
+
 const GRAVITY: Vec2 = Vec2 { x: 0., y: -0.05 };
 const COL_WIDTH: i32 = 80;
 const COB_RADIUS: i32 = 115;
@@ -423,6 +426,7 @@ pub fn nohit_landing_x(scene: &Scene, cob_col: Option<i32>, garg_x: i32, rel: Re
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum ImpState {
     S0,
     S71,
@@ -430,6 +434,7 @@ enum ImpState {
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 struct Position {
     x: f32,
     y: f32,
@@ -439,6 +444,7 @@ struct Position {
 }
 
 impl Position {
+    #[cfg(test)]
     fn interceptable(
         &self,
         Explode {
@@ -470,6 +476,7 @@ fn roof_y_shift(x: f32, roof: bool) -> f32 {
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 struct Imp {
     state: ImpState,
     velocity: Vec2,
@@ -539,13 +546,14 @@ impl Imp {
     }
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Debug, Clone, Copy)]
 pub enum Eat {
     Empty,
     Some { eat: i32, iceable: i32 },
 }
 
 impl Eat {
+    #[cfg(test)]
     fn new(eat: Option<i32>, iceable: Option<i32>) -> Self {
         match (eat, iceable) {
             (Some(e), Some(i)) => Self::Some { eat: e, iceable: i },
@@ -553,6 +561,7 @@ impl Eat {
         }
     }
 
+    #[cfg(test)]
     fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::Empty, any) | (any, Self::Empty) => any,
@@ -708,73 +717,42 @@ impl Intercept {
 }
 
 pub enum GargXRange {
+    /// No garg in the range throws (x <= 400).
     Cancelled,
-    Modified { min: f32, max: f32 },
+    /// Gargs at x <= 400 are in the range; they do not throw and are left out.
+    Clipped { min: f32, max: f32 },
     Ok { min: f32, max: f32 },
 }
 
 impl GargXRange {
     pub fn of_min_max_garg_pos(min_max_garg_pos: (f32, f32)) -> GargXRange {
-        let (min_garg_x, max_garg_x) = min_max_garg_pos;
-        if min_garg_x <= GARG_THROW_IMP_THRES {
-            if max_garg_x <= GARG_THROW_IMP_THRES {
-                GargXRange::Cancelled
-            } else {
-                GargXRange::Modified {
-                    min: GARG_THROW_IMP_THRES,
-                    max: max_garg_x,
-                }
-            }
+        let (min, max) = min_max_garg_pos;
+        if max <= GARG_THROW_IMP_THRES {
+            GargXRange::Cancelled
+        } else if min <= GARG_THROW_IMP_THRES {
+            GargXRange::Clipped { min, max }
         } else {
-            GargXRange::Ok {
-                min: min_garg_x,
-                max: max_garg_x,
-            }
-        }
-    }
-
-    fn to_list(&self) -> Vec<f32> {
-        match self {
-            GargXRange::Cancelled => vec![],
-            GargXRange::Modified { min, max } | GargXRange::Ok { min, max } => vec![*min, *max],
+            GargXRange::Ok { min, max }
         }
     }
 }
 
+/// Earliest bite over the whole batch, and the ticks at which every explosion hits every imp of
+/// its garg rows.
 pub fn judge(
-    garg_x_range: &GargXRange,
+    batch: &ImpBatch,
     explode_and_garg_rows: &[(Explode, &Vec<i32>)],
     iced: i32,
-    scene: &Scene,
 ) -> (Eat, Intercept) {
-    let mut eat = Eat::Empty;
     let mut intercept = Intercept::Empty;
     for (explode, garg_rows) in explode_and_garg_rows {
-        for garg_x in garg_x_range.to_list() {
-            // 只考虑巨人x极值与 rnd 极值，并非对所有巨人精确
-            for &garg_row in *garg_rows {
-                for rnd in [0.0, 100.0] {
-                    let (new_eat, new_intercept) = judge_internal(
-                        &Vec2 {
-                            x: garg_x,
-                            y: (scene.zombie_base_y() + (garg_row - 1) * scene.row_height()) as f32,
-                        },
-                        garg_row,
-                        rnd,
-                        iced,
-                        scene,
-                        explode,
-                    );
-                    eat = eat.merge(new_eat);
-                    intercept = intercept.merge(new_intercept);
-                }
-            }
-        }
+        intercept = intercept.merge(batch.intercept(explode, garg_rows, iced));
     }
-    (eat, intercept)
+    (batch.eat(iced), intercept)
 }
 
-// 默认炮激活、炮拦截
+/// Reference simulation of one trajectory (used to validate the batch model).
+#[cfg(test)]
 fn judge_internal(
     garg_pos: &Vec2,
     garg_row: i32,

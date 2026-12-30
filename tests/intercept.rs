@@ -194,3 +194,36 @@ fn wave_warnings() {
     // A previous ice 2000+ ticks earlier no longer chills the garg: back to the 600 bound.
     assert!(frozen("pe; wave 1 3000 3397"));
 }
+
+// Every f32 garg x in the range and every random value, not only the range ends and rnd 0 / 100
+// (timing T1/T2/T4, physics B2/B4); expected values from the timing and physics audit models.
+#[test]
+fn exact_garg_x_and_random() {
+    // Range crossing x = 500: the lowest throw (x just above 500, rnd 100) bites first.
+    assert_has(
+        "pe; wave 2000; delay 3",
+        &["intercept=171+", "unsafe=197+", "eat=197"],
+    );
+    assert_has("pe; delay 2 3.0 > 2 500,600 u", &["eat=197"]);
+    // Gargs at x <= 400 do not throw and are left out; x just above 400 still throws.
+    let o = run("pe; delay 1 7 > 1 350,700 u");
+    assert!(o.stderr.contains("x ≤ 400 do not throw"), "{}", o.stderr);
+    assert_has(
+        "pe; delay 1 7 > 1 350,700 u",
+        &["intercept=cannot", "eat=197"],
+    );
+    assert_has(
+        "pe; wave 2600; delay 1 5 > 1",
+        &["intercept=107~125", "eat=197"],
+    );
+    // Gargs inside the range whose imps land outside the explosion.
+    assert_has("pe; delay 2 2.05 > 2 646,717.11 u", &["intercept=cannot"]);
+    assert_has("pe; delay 6 2.275 > 5 761.875,771.875 u", &["intercept=cannot"]);
+    assert_has(
+        "pe; delay 4 4.2625 > 5 638.125,648.125 u",
+        &["intercept=141~226"],
+    );
+    // Intermediate random values end the window earlier than both extremes.
+    assert_has("pe; delay 4 5.0 > 5 780,854 u", &["intercept=215~253"]);
+    assert_has("de; delay 1 5.0 > 1,2 820,854 u", &["intercept=251~266"]);
+}

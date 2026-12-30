@@ -90,19 +90,24 @@ fn eval_as_f32(expr: &str, ctx: &mut HashMapContext) -> Result<f32, EvalError> {
     }
 }
 
-fn validate_garg_x_range(min_max_garg_x: &mut (f32, f32)) -> Result<game::GargXRange, ()> {
-    match game::GargXRange::of_min_max_garg_pos(*min_max_garg_x) {
+/// Every throwing garg of `garg_rows` in `min_max_garg_x`; Err (after a warning) if none throws.
+fn imp_batch(
+    scene: &game::Scene,
+    garg_rows: &[i32],
+    min_max_garg_x: (f32, f32),
+) -> Result<game::ImpBatch, ()> {
+    let (min, max) = match game::GargXRange::of_min_max_garg_pos(min_max_garg_x) {
         game::GargXRange::Cancelled => {
             printer::print_warning(&t!("garg_x_range_cancelled"));
-            Err(())
+            return Err(());
         }
-        game::GargXRange::Modified { min, max } => {
-            printer::print_warning(&t!("garg_x_range_modified", min = min, max = max));
-            *min_max_garg_x = (min, max);
-            Ok(game::GargXRange::Modified { min, max })
+        game::GargXRange::Clipped { min, max } => {
+            printer::print_warning(&t!("garg_x_range_clipped", max = max));
+            (min, max)
         }
-        game::GargXRange::Ok { min, max } => Ok(game::GargXRange::Modified { min, max }),
-    }
+        game::GargXRange::Ok { min, max } => (min, max),
+    };
+    game::ImpBatch::new(scene, garg_rows, min, max).ok_or(())
 }
 
 struct ParsedGargPos {
@@ -222,7 +227,7 @@ impl Parser {
                         return ParseResult::Unmatched;
                     }
                 };
-                let (cob_and_garg_rows, mut min_max_garg_x, ice_flag, garg_rows_explicit): (
+                let (cob_and_garg_rows, min_max_garg_x, ice_flag, garg_rows_explicit): (
                     Vec<(game::Cob, Vec<i32>)>,
                     _,
                     _,
@@ -403,15 +408,20 @@ impl Parser {
                             }
                         }
                     };
-                let Ok(garg_x_range) = validate_garg_x_range(&mut min_max_garg_x) else {
+                let mut all_garg_rows = cob_and_garg_rows
+                    .iter()
+                    .flat_map(|(_, rows)| rows.iter().copied())
+                    .collect::<Vec<i32>>();
+                all_garg_rows.sort();
+                all_garg_rows.dedup();
+                let Ok(batch) = imp_batch(&self.scene, &all_garg_rows, min_max_garg_x) else {
                     return ParseResult::Err;
                 };
                 let explode_and_garg_rows: Vec<(game::Explode, &Vec<i32>)> = cob_and_garg_rows
                     .iter()
                     .map(|(cob, garg_rows)| (game::Explode::of_cob(cob, &self.scene), garg_rows))
                     .collect();
-                let (eat, intercept) =
-                    game::judge(&garg_x_range, &explode_and_garg_rows, ice_flag, &self.scene);
+                let (eat, intercept) = game::judge(&batch, &explode_and_garg_rows, ice_flag);
                 let display_garg_rows = match garg_rows_explicit {
                     Some(rows) => rows,
                     None => {
@@ -472,7 +482,7 @@ impl Parser {
                         },
                         &self.scene,
                     );
-                    let (garg_rows, mut min_max_garg_x, ice_flag) = match garg_pos_args {
+                    let (garg_rows, min_max_garg_x, ice_flag) = match garg_pos_args {
                         [] => (
                             self.scene.garg_rows_for_doom(doom_row),
                             self.min_max_garg_x,
@@ -502,15 +512,11 @@ impl Parser {
                             return ParseResult::Err;
                         }
                     };
-                    let Ok(garg_x_range) = validate_garg_x_range(&mut min_max_garg_x) else {
+                    let Ok(batch) = imp_batch(&self.scene, &garg_rows, min_max_garg_x) else {
                         return ParseResult::Err;
                     };
-                    let (mut eat, mut intercept) = game::judge(
-                        &garg_x_range,
-                        &[(explode.clone(), &garg_rows)],
-                        ice_flag,
-                        &self.scene,
-                    );
+                    let (mut eat, mut intercept) =
+                        game::judge(&batch, &[(explode.clone(), &garg_rows)], ice_flag);
                     eat.shift_to_plant_intercept();
                     intercept.shift_to_plant_intercept();
                     printer::print_doom_result(
@@ -640,7 +646,7 @@ impl Parser {
     pub fn parse_find_max_delay(&mut self, input: &str) -> ParseResult {
         match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
             ["max", extra_args @ ..] => {
-                let (cob_list, garg_rows, mut min_max_garg_x, ice_flag, hit_row, cob_col_opt) =
+                let (cob_list, garg_rows, min_max_garg_x, ice_flag, hit_row, cob_col_opt) =
                     if !self.scene.is_roof() {
                         match extra_args {
                             [] | [">", ..] => {
@@ -763,7 +769,7 @@ impl Parser {
                 if cob_list.is_empty() {
                     return ParseResult::Err;
                 }
-                let Ok(garg_x_range) = validate_garg_x_range(&mut min_max_garg_x) else {
+                let Ok(batch) = imp_batch(&self.scene, &garg_rows, min_max_garg_x) else {
                     return ParseResult::Err;
                 };
                 let col_range = (cob_list[0].col(), cob_list.last().unwrap().col());
@@ -771,12 +777,13 @@ impl Parser {
                 let mut cob_cols: Vec<f32> = vec![];
                 let mut eat = game::Eat::Empty;
                 let mut intercept = game::Intercept::Empty;
+                let batch_eat = batch.eat(ice_flag);
                 for cob in &cob_list {
-                    let (new_eat, new_intercept) = game::judge(
-                        &garg_x_range,
-                        &[(game::Explode::of_cob(cob, &self.scene), &garg_rows)],
+                    let new_eat = batch_eat;
+                    let new_intercept = batch.intercept(
+                        &game::Explode::of_cob(cob, &self.scene),
+                        &garg_rows,
                         ice_flag,
-                        &self.scene,
                     );
                     let new_max = game::safe_ticks(&new_eat, &new_intercept)
                         .and_then(|safe| safe.last_tick());

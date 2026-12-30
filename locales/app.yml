@@ -4,9 +4,9 @@ _version: 2
 garg_x_range_cancelled:
   en: "gargantuars with x ≤ 400 do not throw imps; calculation skipped."
   zh: "x坐标≤400的巨人不会投掷小鬼, 跳过计算."
-garg_x_range_modified:
-  en: "gargantuars with x ≤ 400 do not throw imps; x = %{min}~%{max} is used instead."
-  zh: "x坐标≤400的巨人不会投掷小鬼, 改用%{min}~%{max}计算."
+garg_x_range_clipped:
+  en: "gargantuars with x ≤ 400 do not throw imps; only x in (400, %{max}] is counted."
+  zh: "x坐标≤400的巨人不会投掷小鬼, 只计算x在(400, %{max}]内的巨人."
 
 # ── parse_delay ────────────────────────────────────────────────────────
 need_hit_row_hit_col:
