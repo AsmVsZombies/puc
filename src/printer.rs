@@ -214,10 +214,14 @@ fn merge_rows(lists: &[&[(i32, i32)]], pick: fn(i32, i32) -> i32) -> Vec<(i32, i
     lists[0]
         .iter()
         .filter_map(|&(row, first)| {
-            lists[1..].iter().try_fold(first, |acc, list| {
-                list.iter().find(|&&(r, _)| r == row).map(|&(_, x)| pick(acc, x))
-            })
-            .map(|x| (row, x))
+            lists[1..]
+                .iter()
+                .try_fold(first, |acc, list| {
+                    list.iter()
+                        .find(|&&(r, _)| r == row)
+                        .map(|&(_, x)| pick(acc, x))
+                })
+                .map(|x| (row, x))
         })
         .collect()
 }
@@ -308,13 +312,15 @@ pub fn print_cob_col_lines(lines: &[String]) {
         let mut col = None;
         let rest: Vec<&str> = line
             .split(' ')
-            .map(|tok| match tok.strip_prefix("cob_col=").map(str::parse::<i32>) {
-                Some(Ok(c)) => {
-                    col = Some(c);
-                    "cob_col=*"
-                }
-                _ => tok,
-            })
+            .map(
+                |tok| match tok.strip_prefix("cob_col=").map(str::parse::<i32>) {
+                    Some(Ok(c)) => {
+                        col = Some(c);
+                        "cob_col=*"
+                    }
+                    _ => tok,
+                },
+            )
             .collect();
         (col, rest.join(" "))
     };
@@ -334,7 +340,10 @@ pub fn print_cob_col_lines(lines: &[String]) {
         } else {
             format!("{}~{}", first, last)
         };
-        outln!("{}", key.replacen("cob_col=*", &format!("cob_col={}", cols), 1));
+        outln!(
+            "{}",
+            key.replacen("cob_col=*", &format!("cob_col={}", cols), 1)
+        );
     }
 }
 

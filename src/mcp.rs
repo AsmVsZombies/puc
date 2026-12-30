@@ -324,7 +324,14 @@ impl PucServer {
         } else if let Some(path) = p.file.clone() {
             finish(crate::capture(move || {
                 let csv_path = csv.as_deref().map(std::path::Path::new);
-                seml::run(kind, std::path::Path::new(&path), compact, strict, csv_path, threads)
+                seml::run(
+                    kind,
+                    std::path::Path::new(&path),
+                    compact,
+                    strict,
+                    csv_path,
+                    threads,
+                )
             }))
         } else {
             bad_args("请提供 `content`（内联 SEML）或 `file`（路径）".to_string())

@@ -298,8 +298,8 @@ fn roof_cell(fl: &mut Flights, x_int: i32, lo: f32, hi: f32) -> RoofCell {
         .into_iter()
         .map(|x| {
             let f0 = fl.simulate(x, throw_distance(x, 0., true), true);
-            let f100 =
-                rnd_applies(x, true).then(|| fl.simulate(x, throw_distance(x, RND_MAX, true), true));
+            let f100 = rnd_applies(x, true)
+                .then(|| fl.simulate(x, throw_distance(x, RND_MAX, true), true));
             let k0 = fl.land(f0);
             let k100 = f100.map_or(k0, |f| fl.land(f));
             RoofVal {
@@ -354,7 +354,10 @@ fn ground_cells(fl: &mut Flights, cells: &[(i32, f32, f32)]) -> Vec<Cell> {
         .map(|&(x_int, lo, hi)| {
             let parts = ground_parts(lo, hi);
             let d_lo = parts.iter().map(|p| p.dmin).fold(f32::INFINITY, f32::min);
-            let d_hi = parts.iter().map(|p| p.dmax).fold(f32::NEG_INFINITY, f32::max);
+            let d_hi = parts
+                .iter()
+                .map(|p| p.dmax)
+                .fold(f32::NEG_INFINITY, f32::max);
             let f_lo = flight(fl, d_lo);
             let f_hi = flight(fl, d_hi);
             GroundCell {
@@ -465,7 +468,8 @@ pub(super) fn eat_and_iceable(land: u32, iced: i32) -> (i32, i32) {
             updates += 1;
             if updates == land {
                 countdown = Some(
-                    constants::IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH[(chill_cd + 1).clamp(0, 51) as usize],
+                    constants::IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH
+                        [(chill_cd + 1).clamp(0, 51) as usize],
                 );
             }
         }
@@ -519,7 +523,11 @@ impl ImpBatch {
             reachable[a as usize..=b as usize].fill(true);
         }
         let l_of = |x_int: i32, k: u32| x_int - 133 - 3 * k as i32;
-        let l_min = cells.iter().map(|c| l_of(c.x_int(), c.k_range().1)).min().unwrap();
+        let l_min = cells
+            .iter()
+            .map(|c| l_of(c.x_int(), c.k_range().1))
+            .min()
+            .unwrap();
         let l_max = cells.iter().map(|c| l_of(c.x_int(), 1)).max().unwrap();
         let width = (l_max - l_min + 1) as usize;
         const EMPTY: (i32, i32) = (i32::MAX, i32::MIN);
@@ -728,7 +736,11 @@ mod tests {
             let roof = rng.next().is_multiple_of(2);
             let scene = if roof { Scene::RE } else { Scene::PE };
             let x = rng.range(400.001, 854.) as f32;
-            let rnd = if rng.next().is_multiple_of(4) { 0. } else { rng.range(0., 100.) as f32 };
+            let rnd = if rng.next().is_multiple_of(4) {
+                0.
+            } else {
+                rng.range(0., 100.) as f32
+            };
             let mut fl = Flights::default();
             let f = fl.simulate(x, throw_distance(x, rnd, roof), roof);
             let pos = Vec2 { x, y: 40. };
@@ -756,17 +768,27 @@ mod tests {
         for _ in 0..500 {
             let x = rng.range(400.001, 854.) as f32;
             let rnd = rng.range(0., 100.) as f32;
-            let iced = if rng.next().is_multiple_of(3) { 0 } else { rng.int(0, 2400) };
+            let iced = if rng.next().is_multiple_of(3) {
+                0
+            } else {
+                rng.int(0, 2400)
+            };
             let (eat, _) = judge_internal(&Vec2 { x, y: 50. }, 1, rnd, iced, &Scene::PE, &explode);
             let eat = match eat {
                 Eat::Some { .. } => eat,
-                Eat::Empty => judge_internal(&Vec2 { x, y: 50. }, 1, 0., iced, &Scene::PE, &explode).0,
+                Eat::Empty => {
+                    judge_internal(&Vec2 { x, y: 50. }, 1, 0., iced, &Scene::PE, &explode).0
+                }
             };
             let mut fl = Flights::default();
             let flight = fl.simulate(x, throw_distance(x, rnd, false), false);
             let land = fl.land(flight);
             let (e, i) = eat_and_iceable(land, iced);
-            assert_eq!(eat, Eat::Some { eat: e, iceable: i }, "x={x} rnd={rnd} iced={iced}");
+            assert_eq!(
+                eat,
+                Eat::Some { eat: e, iceable: i },
+                "x={x} rnd={rnd} iced={iced}"
+            );
         }
     }
 
@@ -849,7 +871,8 @@ mod tests {
                 }
             }
             for k in k100..k0 {
-                let flies = |r: f32| altitude_after(x, throw_distance(x, r, roof), roof, k).is_some();
+                let flies =
+                    |r: f32| altitude_after(x, throw_distance(x, r, roof), roof, k).is_some();
                 let seed = seeds[k as usize].map(|s| {
                     if roof {
                         s
@@ -920,14 +943,7 @@ mod tests {
         examples: Vec<String>,
     }
 
-    fn compare_cell(
-        roof: bool,
-        ys: &[f32],
-        fl: &Flights,
-        cell: &Cell,
-        lo: f32,
-        hi: f32,
-    ) -> Report {
+    fn compare_cell(roof: bool, ys: &[f32], fl: &Flights, cell: &Cell, lo: f32, hi: f32) -> Report {
         let truth = cell_truth(roof, ys, cell.x_int(), lo, hi);
         let mut rep = Report {
             cells: 1,
@@ -937,7 +953,12 @@ mod tests {
         let cand_ks = (0..N).map(|k| kmin as usize <= k && k <= kmax as usize);
         if !truth.ks.iter().copied().eq(cand_ks) {
             rep.k_set += 1;
-            let tk = truth.ks.iter().enumerate().filter(|(_, v)| **v).map(|(k, _)| k);
+            let tk = truth
+                .ks
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| **v)
+                .map(|(k, _)| k);
             rep.examples.push(format!(
                 "cell {} K truth {:?}..{:?} cand {kmin}..{kmax}",
                 cell.x_int(),
@@ -948,7 +969,11 @@ mod tests {
         for (ri, &y) in ys.iter().enumerate() {
             for k in 1..N as u32 {
                 let (tlo, thi) = truth.raw[ri][k as usize];
-                let cand = if k <= kmax { cell.in_flight_raw(fl, k, y) } else { None };
+                let cand = if k <= kmax {
+                    cell.in_flight_raw(fl, k, y)
+                } else {
+                    None
+                };
                 rep.checked += 1;
                 match (tlo <= thi, cand) {
                     (false, None) => {}
@@ -1149,7 +1174,11 @@ mod tests {
             } else {
                 (Cob::Ground { row, col }, format!("delay {row} {col}"))
             };
-            (Explode::of_cob(&cob, &scene), scene.garg_rows_for_cob(row), desc)
+            (
+                Explode::of_cob(&cob, &scene),
+                scene.garg_rows_for_cob(row),
+                desc,
+            )
         };
         let pool = if hittable.is_empty() || rng.next().is_multiple_of(10) {
             garg_rows
@@ -1176,7 +1205,10 @@ mod tests {
         };
         let desc = format!(
             "{name}; {desc} > {} {:?},{:?} {slow}",
-            rows.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(","),
+            rows.iter()
+                .map(|r| r.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
             min,
             max
         );
@@ -1393,7 +1425,11 @@ mod tests {
                 for v in 0..800 {
                     let col = v as f32 / 80.;
                     let cob = if scene.is_roof() {
-                        Cob::Roof { row: 3, col, cob_col: 4 }
+                        Cob::Roof {
+                            row: 3,
+                            col,
+                            cob_col: 4,
+                        }
                     } else {
                         Cob::Ground { row: 3, col }
                     };

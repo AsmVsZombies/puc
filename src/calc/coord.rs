@@ -254,8 +254,7 @@ pub fn run(
                 None => "—".to_string(),
                 Some(reach) => {
                     let left = clamp01_10((max_coord + v.def_x.0 as f64 - reach + offset) / 80.0);
-                    let right =
-                        clamp01_10((min_coord + v.def_x.1 as f64 + reach + offset) / 80.0);
+                    let right = clamp01_10((min_coord + v.def_x.1 as f64 + reach + offset) / 80.0);
                     fmt_range(left, right)
                 }
             });

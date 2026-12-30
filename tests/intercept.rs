@@ -148,7 +148,11 @@ fn roof_hit_nohit() {
     // differs (hit_truth model per row: 716 for row 1, 717 for rows 2-4).
     assert_has(
         "re; hit 1",
-        &["garg_x=801", "below=717(col=8.9625)", "below_row1=716(col=8.95)"],
+        &[
+            "garg_x=801",
+            "below=717(col=8.9625)",
+            "below_row1=716(col=8.95)",
+        ],
     );
     // Ground distances 125 (same/below) and 118 (PE above).
     assert_has(
@@ -224,7 +228,10 @@ fn exact_garg_x_and_random() {
     );
     // Gargs inside the range whose imps land outside the explosion.
     assert_has("pe; delay 2 2.05 > 2 646,717.11 u", &["intercept=cannot"]);
-    assert_has("pe; delay 6 2.275 > 5 761.875,771.875 u", &["intercept=cannot"]);
+    assert_has(
+        "pe; delay 6 2.275 > 5 761.875,771.875 u",
+        &["intercept=cannot"],
+    );
     assert_has(
         "pe; delay 4 4.2625 > 5 638.125,648.125 u",
         &["intercept=141~226"],

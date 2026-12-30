@@ -727,8 +727,14 @@ pub enum GargXRange {
     /// No garg in the range throws (x <= 400).
     Cancelled,
     /// Gargs at x <= 400 are in the range; they do not throw and are left out.
-    Clipped { min: f32, max: f32 },
-    Ok { min: f32, max: f32 },
+    Clipped {
+        min: f32,
+        max: f32,
+    },
+    Ok {
+        min: f32,
+        max: f32,
+    },
 }
 
 impl GargXRange {
@@ -1022,9 +1028,18 @@ mod tests {
         let all = |v: Vec<(i32, i32)>, want: i32| v.iter().all(|&(_, x)| x == want);
         for garg_x in [450, 600, 700, 854] {
             for (scene, above) in [(Scene::DE, 111), (Scene::PE, 118)] {
-                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Above), garg_x - above));
-                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Same), garg_x - 125));
-                assert!(all(hit_landing_xs(&scene, None, garg_x, RelRow::Below), garg_x - 125));
+                assert!(all(
+                    hit_landing_xs(&scene, None, garg_x, RelRow::Above),
+                    garg_x - above
+                ));
+                assert!(all(
+                    hit_landing_xs(&scene, None, garg_x, RelRow::Same),
+                    garg_x - 125
+                ));
+                assert!(all(
+                    hit_landing_xs(&scene, None, garg_x, RelRow::Below),
+                    garg_x - 125
+                ));
                 assert!(all(
                     nohit_landing_xs(&scene, None, garg_x, RelRow::Above),
                     garg_x - above - 1
