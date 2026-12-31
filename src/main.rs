@@ -1,6 +1,6 @@
 #![allow(clippy::needless_return)]
 
-use clap::{Parser as ClapParser, Subcommand};
+use clap::{Parser as ClapParser, Subcommand, ValueEnum};
 use puc::calc::{self, ExplodeKind, SceneArg, Wave};
 use puc::parser;
 use puc::seml;
@@ -28,6 +28,13 @@ fn resolve_locale(flag: Option<&str>) -> &'static str {
     flag.and_then(pick)
         .or_else(|| std::env::var("PUC_LANG").ok().as_deref().and_then(pick))
         .unwrap_or("zh")
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DocTopic {
+    Seml,
+    Intercept,
+    InterceptAssumptions,
 }
 
 #[derive(Subcommand)]
@@ -122,6 +129,11 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         ice: i32,
     },
+    /// 输出编译进 puc 的离线文档（Markdown）
+    Docs {
+        #[arg(value_enum)]
+        topic: DocTopic,
+    },
     /// 运行 MCP（模型上下文协议）stdio 服务器，将以上每个子命令暴露为工具。
     #[cfg(feature = "mcp")]
     McpServer,
@@ -176,6 +188,17 @@ fn run_calc(command: Command) -> Result<(), String> {
             wave_len,
             ice,
         } => calc::ipp::run(transition, wave_len, ice),
+        Command::Docs { topic } => {
+            print!(
+                "{}",
+                match topic {
+                    DocTopic::Seml => puc::docs::SEML,
+                    DocTopic::Intercept => puc::docs::INTERCEPT,
+                    DocTopic::InterceptAssumptions => puc::docs::INTERCEPT_ASSUMPTIONS,
+                }
+            );
+            Ok(())
+        }
         Command::Seml {
             r#type,
             file,

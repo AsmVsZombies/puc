@@ -28,14 +28,11 @@ const INSTRUCTIONS: &str = "植物大战僵尸终极计算器 —— 玉米炮/�
     热过渡落点计算、SEML 场景模拟器，以及有状态的拦截指令解释器。时间单位为厘秒 (cs)；列以炮为基准\
     （x 列灰烬 = x+0.0875列炮）。工具输出纯文本；失败通过 isError 返回并附带诊断信息。完整语法参考以\
     资源形式暴露：读取 puc://docs/intercept 获取 puc_intercept 指令语法，读取 puc://docs/seml \
-    获取 SEML 语法。";
+    获取 SEML 语法，读取 puc://docs/intercept-assumptions 获取拦截计算的简化假设。";
 
 const INTERCEPT_URI: &str = "puc://docs/intercept";
 const SEML_URI: &str = "puc://docs/seml";
-
-/// Grammar docs are baked into the binary so the server is self-contained.
-const INTERCEPT_DOC: &str = include_str!("../doc/intercept.md");
-const SEML_DOC: &str = include_str!("../doc/seml.md");
+const ASSUMPTIONS_URI: &str = "puc://docs/intercept-assumptions";
 
 /// Run the MCP stdio server, blocking until the client disconnects.
 pub fn serve() -> Result<(), String> {
@@ -376,6 +373,11 @@ impl ServerHandler for PucServer {
                 )
                 .with_mime_type("text/markdown")
                 .no_annotation(),
+            RawResource::new(ASSUMPTIONS_URI, "intercept-assumptions")
+                .with_title("拦截计算的简化假设")
+                .with_description("puc_intercept 与原版游戏相比的简化假设及其影响范围。")
+                .with_mime_type("text/markdown")
+                .no_annotation(),
         ]))
     }
 
@@ -385,8 +387,9 @@ impl ServerHandler for PucServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResult, ErrorData> {
         let text = match request.uri.as_str() {
-            INTERCEPT_URI => INTERCEPT_DOC,
-            SEML_URI => SEML_DOC,
+            INTERCEPT_URI => crate::docs::INTERCEPT,
+            SEML_URI => crate::docs::SEML,
+            ASSUMPTIONS_URI => crate::docs::INTERCEPT_ASSUMPTIONS,
             other => {
                 return Err(ErrorData::resource_not_found(
                     format!("unknown resource: {other}"),

@@ -251,8 +251,8 @@ seml_unknown_symbol:
   en: "unknown symbol"
   zh: "未知符号"
 seml_help_hint:
-  en: "%{symbol} (help: https://marketplace.visualstudio.com/items?itemName=Crescendo.seml)"
-  zh: "%{symbol} (使用帮助: https://marketplace.visualstudio.com/items?itemName=Crescendo.seml)"
+  en: "%{symbol} (help: puc docs seml)"
+  zh: "%{symbol}（使用帮助：puc docs seml）"
 
 # ════════════════════════════════════════════════════════════════════════
 # SEML runner — I/O errors (src/seml/mod.rs)

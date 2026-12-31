@@ -32,8 +32,8 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 # delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=446
 ```
 
-完整语法：`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
-与原版游戏相比的简化假设：[doc/intercept-assumptions.md](doc/intercept-assumptions.md)。
+完整语法：`puc docs intercept`、`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
+与原版游戏相比的简化假设：`puc docs intercept-assumptions`、`puc://docs/intercept-assumptions` 或 [doc/intercept-assumptions.md](doc/intercept-assumptions.md)。
 
 ### `puc coord`: 落点计算器
 
@@ -97,7 +97,15 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 
 `--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
 
-完整语法：`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
+完整语法：`puc docs seml`、`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
+
+### `puc docs`: 离线文档
+
+输出编译进 puc 的 Markdown 文档，不依赖网络或源码目录。
+
+```sh
+puc docs <seml|intercept|intercept-assumptions>
+```
 
 ### `puc mcp-server`: MCP 服务端
 

@@ -57,6 +57,19 @@ fn unknown_zombie_keys_are_rejected() {
 }
 
 #[test]
+fn docs_are_embedded() {
+    assert_eq!(run(&["docs", "seml"]), include_str!("../doc/seml.md"));
+    assert_eq!(
+        run(&["docs", "intercept"]),
+        include_str!("../doc/intercept.md")
+    );
+    assert_eq!(
+        run(&["docs", "intercept-assumptions"]),
+        include_str!("../doc/intercept-assumptions.md")
+    );
+}
+
+#[test]
 fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
     assert!(o.contains("garg_x=719.94"), "{o}");

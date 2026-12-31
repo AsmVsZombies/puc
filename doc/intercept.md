@@ -150,4 +150,4 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
     巨人在「用冰时机 + 冰冻时长 - 1」恢复行动，晚于「激活时机 + 1」时投掷会推迟）。
 - 错误以 `error:` 起首；CLI 退出码为 `1`，MCP 返回 `isError`。
 
-计算中的简化假设见 [intercept-assumptions.md](intercept-assumptions.md)。
+计算中的简化假设见 [intercept-assumptions.md](intercept-assumptions.md)（离线：`puc docs intercept-assumptions`；MCP：`puc://docs/intercept-assumptions`）。
