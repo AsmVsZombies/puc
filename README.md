@@ -58,7 +58,7 @@ puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8
 
 ### `puc extreme`: 快慢速计算器
 
-计算快速/慢速巨人（或跳跳、顶车）在给定行走时间后的坐标，并给出对应全收落点列。
+计算快速/慢速巨人、梯子或小丑在给定行走时间后的坐标，并给出对应全收落点列。
 
 ```sh
 puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
@@ -91,7 +91,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 | `smash` | 红眼砸率 |
 | `explode` | 炮伤随时间变化 |
 | `refresh` | 刷新意外率 |
-| `pogo` | 跳跳全收范围 |
+| `pogo` | 各时刻全收跳跳的炮落点范围 |
 | `survive` | 受击率 / 存活统计 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 

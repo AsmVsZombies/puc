@@ -110,8 +110,8 @@ enum Command {
         /// 严格模式：遇到无法识别的头部行时报错而非跳过
         #[arg(long)]
         strict: bool,
-        /// 同时将 CSV 导出到 TARGET（文件路径，或目录则使用默认
-        /// "<stem> (timestamp).csv" 名）。默认关闭。
+        /// 同时将 CSV 导出到 TARGET（文件路径，或已存在的目录则使用默认
+        /// "<stem> (timestamp) .csv" 名；reuse 忽略）。默认关闭。
         #[arg(long, value_name = "TARGET")]
         csv: Option<PathBuf>,
         /// 模拟器工作线程数。默认为逻辑核心数的一半；仅在需要占满 CPU 时显式设置

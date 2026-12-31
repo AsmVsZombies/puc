@@ -162,8 +162,8 @@ struct SemlParams {
     /// 严格模式：遇到无法识别的头部行时报错而非跳过。默认 false。
     #[serde(default)]
     strict: bool,
-    /// 同时导出 CSV。值为文件路径，或目录则使用默认
-    /// "<stem> (timestamp).csv" 名。省略则跳过 CSV（默认）。
+    /// 同时导出 CSV。值为文件路径，或已存在的目录则使用默认
+    /// "<stem> (timestamp) .csv" 名；reuse 忽略。省略则跳过 CSV（默认）。
     #[serde(default)]
     csv: Option<String>,
     /// 模拟器工作线程数（正整数）。省略则为逻辑核心数的一半；仅在用户明确要求占满 CPU 时设置。
@@ -291,7 +291,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_seml",
-        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。`type` 可省略，改由 SEML 首行 `#! <类型>` 指定。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或目录则使用 `<stem> (timestamp).csv` 名）。"
+        description = "seml：解析 SEML 场景并运行对应测试。类型 `pos`/`smash`/`explode`/`refresh`/`pogo`/`survive` 运行 PvZ 模拟器并打印整洁表格（`survive` 对每波放入 5× 各场景允许的僵尸类型，报告各类型受击率与受击/未受击均血；受击定义为死亡或受创 ≥ `hitThres`，默认 1800）；类型 `reuse` 为炮复用计算器（纯时机计算，不经模拟器，参数详见 puc://docs/seml）。`type` 可省略，改由 SEML 首行 `#! <类型>` 指定。提供 `content`（内联 SEML）或 `file`（路径），两者不可同时给出。设置 `csv` 可同时导出 CSV（文件路径，或已存在的目录则使用 `<stem> (timestamp) .csv` 名；`reuse` 忽略）。"
     )]
     fn puc_seml(&self, Parameters(p): Parameters<SemlParams>) -> CallToolResult {
         let kind = match p.r#type.as_deref().map(seml::parse_type_arg).transpose() {

@@ -41,7 +41,7 @@ pub enum SemlType {
     Explode,
     /// 刷新（出怪刷新意外率）
     Refresh,
-    /// 跳跳（跳跳收集范围）
+    /// 跳跳（各时刻全收跳跳的炮落点范围）
     Pogo,
     /// 存活（各僵尸类型受击率与受击/未受击均血）
     Survive,
