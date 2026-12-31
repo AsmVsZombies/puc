@@ -83,6 +83,9 @@ pub struct Variant {
     pub flag: FlagMode,
     pub min_cs_normal: Option<i32>,
     pub min_cs_flag: Option<i32>,
+    /// Last valid cs per wave; `None` = until the column ends.
+    pub max_cs_normal: Option<i32>,
+    pub max_cs_flag: Option<i32>,
     pub dmg_range: (i32, i32), // leftmost / rightmost x still fully damageable
     pub def_x: (i32, i32),     // defense box x offset / right
     pub def_y: (i32, i32),     // defense box y offset / bottom
@@ -96,6 +99,7 @@ struct Over {
     def_y: Option<(i32, i32)>,
     h: Option<i32>,
     min_cs: Option<(Option<i32>, Option<i32>)>,
+    max_cs: Option<(Option<i32>, Option<i32>)>,
 }
 const NONE_OVER: Over = Over {
     dmg_range: None,
@@ -103,7 +107,12 @@ const NONE_OVER: Over = Over {
     def_y: None,
     h: None,
     min_cs: None,
+    max_cs: None,
 };
+
+// `digger` (underground hitbox) hands off to `digger_reverse` (surfaced, walking back right),
+// so the underground row ends the tick before the reverse row starts.
+const DIGGER_REVERSE_MIN_CS: (i32, i32) = (1358, 1419);
 
 // (key, base ZombieType, optional non-offset flag mode, override). Normal offset variants
 // take their offset from assets/data.csv so the value has a single source of truth.
@@ -132,7 +141,18 @@ fn specs() -> Vec<Spec> {
         ),
         Spec("jack", JackInTheBox, None, NONE_OVER),
         Spec("balloon", Balloon, None, NONE_OVER),
-        Spec("digger", Digger, Some(Column("digger_flag")), NONE_OVER),
+        Spec(
+            "digger",
+            Digger,
+            Some(Column("digger_flag")),
+            Over {
+                max_cs: Some((
+                    Some(DIGGER_REVERSE_MIN_CS.0 - 1),
+                    Some(DIGGER_REVERSE_MIN_CS.1 - 1),
+                )),
+                ..NONE_OVER
+            },
+        ),
         Spec("pogo", Pogo, None, NONE_OVER),
         Spec("ladder", Ladder, None, NONE_OVER),
         Spec("catapult", Catapult, None, NONE_OVER),
@@ -183,7 +203,7 @@ fn specs() -> Vec<Spec> {
             Over {
                 dmg_range: Some((9, 758)),
                 def_x: Some((42, 70)),
-                min_cs: Some((Some(1358), Some(1419))),
+                min_cs: Some((Some(DIGGER_REVERSE_MIN_CS.0), Some(DIGGER_REVERSE_MIN_CS.1))),
                 ..NONE_OVER
             },
         ),
@@ -239,6 +259,8 @@ lazy_static::lazy_static! {
                 flag: flag.unwrap_or(FlagMode::Offset(z.flag_offset)),
                 min_cs_normal: ov.min_cs.map(|m| m.0).unwrap_or(z.min_cs_normal),
                 min_cs_flag: ov.min_cs.map(|m| m.1).unwrap_or(z.min_cs_flag),
+                max_cs_normal: ov.max_cs.and_then(|m| m.0),
+                max_cs_flag: ov.max_cs.and_then(|m| m.1),
                 dmg_range: ov.dmg_range.unwrap_or(z.dmg_range),
                 def_x: ov.def_x.unwrap_or(z.def_x),
                 def_y: ov.def_y.unwrap_or(z.def_y),

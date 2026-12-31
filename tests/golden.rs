@@ -221,6 +221,45 @@ fn flag_wave_offset_follows_spawn_rules() {
 }
 
 #[test]
+fn digger_hands_off_to_digger_reverse() {
+    // The underground digger row ends the tick before digger_reverse starts (1358).
+    let o = run(&["time", "de", "cob", "2", "4", "--zombies", "digger"]);
+    let row = o.lines().find(|l| l.contains("digger")).unwrap();
+    assert!(row.contains("667~970"), "{row}");
+    let o = run(&["coord", "1357", "--zombies", "digger,digger_reverse"]);
+    assert!(
+        o.contains("  digger ") && !o.contains("digger_reverse"),
+        "{o}"
+    );
+    let o = run(&["coord", "3000", "--zombies", "digger,digger_reverse"]);
+    assert!(
+        !o.contains("  digger ") && o.contains("digger_reverse"),
+        "{o}"
+    );
+}
+
+#[test]
+fn digger_reverse_window_depends_on_column() {
+    // Walking back right, a digger reaches column 4 long before column 8.
+    let cells = |col: &str| -> String {
+        let o = run(&["time", "de", "cob", "2", col, "--zombies", "digger_reverse"]);
+        o.lines()
+            .find(|l| l.contains("digger_reverse"))
+            .unwrap()
+            .to_owned()
+    };
+    let (c4, c8) = (cells("4"), cells("8"));
+    assert!(c4.contains("3657~8130"), "{c4}");
+    assert!(c8.contains("9243~13624"), "{c8}");
+}
+
+#[test]
+fn coord_range_is_sorted_for_right_walkers() {
+    let o = run(&["coord", "3000", "--zombies", "digger_reverse"]);
+    let row = o.lines().find(|l| l.contains("digger_reverse")).unwrap();
+    assert!(row.contains("84~89"), "{row}");
+}
+#[test]
 fn time_back_matches_sheet() {
     let o = run(&[
         "time",

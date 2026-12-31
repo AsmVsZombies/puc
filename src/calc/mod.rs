@@ -8,7 +8,7 @@ pub mod extreme;
 pub mod ipp;
 pub mod time;
 
-use crate::tables::{FlagMode, Variant};
+use crate::tables::{FlagMode, Variant, FAST, SLOW};
 use clap::ValueEnum;
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -52,26 +52,46 @@ pub enum SceneArg {
     Re,
 }
 
-/// Effective (position column, x offset, per-wave min cs) for a variant on `wave`.
+/// A variant's position data on one wave.
+pub struct WaveCol {
+    /// Column in FAST/SLOW.
+    pub col: String,
+    /// x offset added to the column's values.
+    pub off: f64,
+    /// Valid cs range, already clipped to the shorter of the FAST/SLOW columns.
+    pub min_cs: i32,
+    pub max_cs: i32,
+}
+
+impl WaveCol {
+    pub fn contains(&self, t: i32) -> bool {
+        (self.min_cs..=self.max_cs).contains(&t)
+    }
+}
+
+/// Effective position column, x offset and valid cs range for a variant on `wave`.
 /// Returns None if the variant does not exist on that wave.
-pub fn wave_lookup(v: &Variant, wave: Wave) -> Option<(String, f64, Option<i32>)> {
-    match wave {
-        Wave::Normal => {
-            // Normal-wave availability is driven solely by min_cs_normal; the flag-only rows
-            // (flag / duck_flag) carry no normal min-cs and are filtered out here.
-            v.min_cs_normal?;
-            Some((v.pos_col.clone(), 0.0, v.min_cs_normal))
-        }
+pub fn wave_lookup(v: &Variant, wave: Wave) -> Option<WaveCol> {
+    // Availability is driven solely by the per-wave min cs; the flag-only rows
+    // (flag / duck_flag) carry no normal min cs and are filtered out here.
+    let (col, off, min_cs, max_cs) = match wave {
+        Wave::Normal => (v.pos_col.clone(), 0.0, v.min_cs_normal?, v.max_cs_normal),
         Wave::Flag => {
-            v.min_cs_flag?;
             let (col, off) = match v.flag {
                 FlagMode::Offset(o) => (v.pos_col.clone(), o as f64),
                 FlagMode::Column(c) => (c.to_string(), 0.0),
                 FlagMode::FlagOnly => (v.pos_col.clone(), 0.0),
             };
-            Some((col, off, v.min_cs_flag))
+            (col, off, v.min_cs_flag?, v.max_cs_flag)
         }
-    }
+    };
+    let last = FAST.last_cs(&col).min(SLOW.last_cs(&col));
+    Some(WaveCol {
+        max_cs: max_cs.map_or(last, |m| m.min(last)),
+        col,
+        off,
+        min_cs,
+    })
 }
 
 /// Parse a `--x` / `x` override string ("x" or "min,max") into an inclusive (min, max) range.

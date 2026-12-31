@@ -604,7 +604,7 @@ pub struct Ticks {
 impl Ticks {
     /// `flags[i]` tells whether tick `first + i` belongs to the set; if `open`, the run reaching the
     /// last flag continues forever.
-    fn from_flags(first: i32, flags: &[bool], open: bool) -> Ticks {
+    pub(crate) fn from_flags(first: i32, flags: &[bool], open: bool) -> Ticks {
         let mut segments = Vec::new();
         let mut start: Option<i32> = None;
         for (i, &flag) in flags.iter().enumerate() {

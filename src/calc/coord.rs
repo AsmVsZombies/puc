@@ -1,6 +1,6 @@
 //! `puc coord` — 落点计算器 (landing-point calculator).
 //!
-//! Given a wave + explosion time, for each zombie variant look up its x-range `[fast, slow]`
+//! Given a wave + explosion time, for each zombie variant look up its x-range (fast/slow batch)
 //! at that time and report the cob/doom landing-column window (per hit-row-relation
 //! above/same/below in the chosen scene) that fully damages it, plus a 全伤 flag.
 
@@ -178,26 +178,21 @@ pub fn run(
     outln!();
 
     for v in selected {
-        let Some((col, off, min_cs)) = wave_lookup(v, wave) else {
+        let Some(wc) = wave_lookup(v, wave) else {
             continue;
         };
-        let col = col.as_str();
-        let last = FAST.last_cs(col).min(SLOW.last_cs(col));
 
-        // coordinate range [min_x (most advanced), max_x (least advanced)].
+        // coordinate range [min_x, max_x]. The fast table is the most advanced batch,
+        // which is the rightmost one for right-walkers (digger_reverse), so sort.
         let (min_x, max_x) = match x_override {
             Some((lo, hi)) => (lo as f64, hi as f64),
             None => {
-                if let Some(mc) = min_cs {
-                    if time < mc || time > last {
-                        continue; // 屏蔽: outside this variant's valid window
-                    }
+                if !wc.contains(time) {
+                    continue; // 屏蔽: outside this variant's valid window
                 }
-                let tc = time.min(last);
-                (
-                    (FAST.x_at(col, tc) as f64 + off).trunc(),
-                    (SLOW.x_at(col, tc) as f64 + off).trunc(),
-                )
+                let a = (FAST.x_at(&wc.col, time) as f64 + wc.off).trunc();
+                let b = (SLOW.x_at(&wc.col, time) as f64 + wc.off).trunc();
+                (a.min(b), a.max(b))
             }
         };
 

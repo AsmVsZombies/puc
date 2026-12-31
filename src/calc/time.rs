@@ -2,7 +2,8 @@
 //! placement (scene, kind, row, col), report for each hittable row the explosion-time window
 //! during which the cob collects each zombie variant in that row.
 
-use super::{jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave};
+use super::{jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave, WaveCol};
+use crate::game::Ticks;
 use crate::tables::{self, FAST, SLOW};
 
 struct Explosion {
@@ -95,19 +96,19 @@ fn roof_cob_xy(col: f64, row: i32, tail: i32) -> (f64, f64) {
     (c.x as f64, c.y as f64)
 }
 
-// largest t with raw[t] >= thr (descending column); None if no entry qualifies.
-fn latest_cs_ge(raw: &[f32], thr: f64) -> Option<i32> {
-    (0..raw.len())
-        .rev()
-        .find(|&t| raw[t] as f64 >= thr)
-        .map(|t| t as i32)
-}
-// smallest t with raw[t] < thr (descending column); len if none.
-fn first_cs_lt(raw: &[f32], thr: f64) -> i32 {
-    (0..raw.len())
-        .find(|&t| (raw[t] as f64) < thr)
-        .map(|t| t as i32)
-        .unwrap_or(raw.len() as i32)
+/// Ticks in `wc`'s valid range at which the whole batch (fast and slow realizations) lies in
+/// `[lo_thr, hi_thr)` after the wave offset. Checked per tick because positions are not
+/// monotone for every variant (digger_reverse walks right, newspaper sways).
+fn window(wc: &WaveCol, lo_thr: f64, hi_thr: f64) -> Ticks {
+    let fast = FAST.raw(&wc.col);
+    let slow = SLOW.raw(&wc.col);
+    let flags: Vec<bool> = (wc.min_cs..=wc.max_cs)
+        .map(|t| {
+            let (f, s) = (fast[t as usize] as f64, slow[t as usize] as f64);
+            f.max(s) < hi_thr - wc.off && f.min(s) >= lo_thr - wc.off
+        })
+        .collect();
+    Ticks::from_flags(wc.min_cs, &flags, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -156,11 +157,9 @@ pub fn run(
     outln!();
 
     for v in selected {
-        let Some((col_name, off, min_cs)) = wave_lookup(v, wave) else {
+        let Some(wc) = wave_lookup(v, wave) else {
             continue;
         };
-        let fast = FAST.raw(&col_name);
-        let slow = SLOW.raw(&col_name);
         let dmg_lo = v.dmg_range.0 as f64;
         let dmg_hi = v.dmg_range.1 as f64;
 
@@ -204,21 +203,12 @@ pub fn run(
                 coord_max
             };
 
-            let t_lo = first_cs_lt(slow, c_big + 0.9999 - off);
-            let Some(t_hi) = latest_cs_ge(fast, cm - off) else {
+            let ticks = window(&wc, cm, c_big + 0.9999);
+            if ticks.is_empty() {
                 cells.push("—".to_string());
-                continue;
-            };
-            // respect the variant's earliest valid cs on this wave
-            let t_lo = match min_cs {
-                Some(mc) => t_lo.max(mc),
-                None => t_lo,
-            };
-            if t_lo <= t_hi {
-                any = true;
-                cells.push(format!("{}~{}", t_lo, t_hi));
             } else {
-                cells.push("—".to_string());
+                any = true;
+                cells.push(ticks.to_string());
             }
         }
         if !any {
