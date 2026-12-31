@@ -32,6 +32,7 @@ fn resolve_locale(flag: Option<&str>) -> &'static str {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum DocTopic {
+    Conventions,
     Seml,
     Intercept,
     InterceptAssumptions,
@@ -192,6 +193,7 @@ fn run_calc(command: Command) -> Result<(), String> {
             print!(
                 "{}",
                 match topic {
+                    DocTopic::Conventions => puc::docs::CONVENTIONS,
                     DocTopic::Seml => puc::docs::SEML,
                     DocTopic::Intercept => puc::docs::INTERCEPT,
                     DocTopic::InterceptAssumptions => puc::docs::INTERCEPT_ASSUMPTIONS,

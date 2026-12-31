@@ -2,7 +2,9 @@
 
 集成诸常用键控炮阵计算器的非交互式 CLI / MCP 工具，便于 AI Agent 使用。
 
-采用的时间单位为 cs，取刷新等效时间基准（`seml` 子命令仍以 `avzTime` 字段为准）；列单位为格（1 格 = 80 px），以炮落点为基准。
+采用的时间单位为 cs；炮的时机两种时间基准相同，冰与核的时机为 AvZ 生效时刻（`seml` 子命令仍以 `avzTime` 字段为准）；列单位为格（1 格 = 80 px），以炮落点为基准。
+行以爆炸物为主语称呼（收上行 / 收本行 / 收下行；两行 = 本行 + 下行，三行 = 上行 + 本行 + 下行）。
+术语与约定见 `puc docs conventions`、`puc://docs/conventions` 或 [doc/conventions.md](doc/conventions.md)。
 
 ## 构建与使用
 
@@ -37,7 +39,7 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 
 ### `puc coord`: 落点计算器
 
-给定炮或毁灭菇的爆炸生效时机，输出各僵尸的 x 区间与全伤落点列区间。
+给定炮或毁灭菇的爆炸生效时机，输出各僵尸的 x 区间与收上行 / 收本行 / 收下行的全伤落点列区间。
 
 ```sh
 puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
@@ -58,7 +60,7 @@ puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8
 
 ### `puc extreme`: 快慢速计算器
 
-计算快速/慢速巨人、梯子或小丑在给定行走时间后的坐标，并给出对应全收落点列。
+计算快速/慢速巨人、梯子或小丑在给定行走时间后的坐标，并给出对应全收落点列（`two_rows` / `three_rows_pe` / `three_rows_de` / `just_safe`）。
 
 ```sh
 puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
@@ -68,7 +70,7 @@ puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
 
 ### `puc ipp`: 热过渡
 
-给定热过渡时机，输出各区域炮的同收落点列区间。  
+给定热过渡时机，输出后院 / 前院收两行、收三行及屋顶各炮尾列的同收落点列区间（区间为空时显示 `—(左~右)`）。  
 加 `--wave-len` 时额外输出巨人坐标与炸虚落点。
 
 ```sh
@@ -95,7 +97,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 | `survive` | 受击率 / 存活统计 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 
-`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
+`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过；所选测试不使用的已知参数总是报错）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
 
 完整语法：`puc docs seml`、`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
 
@@ -104,7 +106,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 输出编译进 puc 的 Markdown 文档，不依赖网络或源码目录。
 
 ```sh
-puc docs <seml|intercept|intercept-assumptions>
+puc docs <conventions|seml|intercept|intercept-assumptions>
 ```
 
 ### `puc mcp-server`: MCP 服务端
