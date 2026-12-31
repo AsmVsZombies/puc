@@ -263,3 +263,6 @@ extreme_need_walk:
 calc_bad_time:
   en: "time should be >= 0"
   zh: "时间应≥0"
+calc_unknown_zombies:
+  en: "unknown zombie key(s): %{keys}; valid keys: %{valid}"
+  zh: "未知僵尸键：%{keys}；有效键：%{valid}"

@@ -4,7 +4,7 @@
 //! at that time and report the cob/doom landing-column window (per hit-row-relation
 //! above/same/below in the chosen scene) that fully damages it, plus a 全伤 flag.
 
-use super::{fmt_col, fmt_range, median, wave_lookup, ExplodeKind, SceneArg, Wave};
+use super::{fmt_col, fmt_range, jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave};
 use crate::tables::{self, FAST, SLOW};
 
 // 屋顶爆心y per cob-tail column (1..=8); index 0 unused.
@@ -121,20 +121,6 @@ fn zombie_y_shift(key: &str) -> f64 {
     }
 }
 
-// per-row-relation extra equivalent-y offset (pogo's jump quirk). `rel_off` < 0 is
-// above, 0 same, > 0 below.
-fn pogo_dy(key: &str, rel_off: i32) -> f64 {
-    if key == "pogo" {
-        if rel_off <= 0 {
-            -49.0 // above / same
-        } else {
-            9.0 // below
-        }
-    } else {
-        0.0
-    }
-}
-
 pub fn run(
     time: i32,
     wave: Wave,
@@ -148,6 +134,7 @@ pub fn run(
         return Err(t!("calc_bad_time").to_string());
     }
     let geom = scene_geom(scene, kind, roof_tail)?;
+    let selected = tables::select(zombies)?;
     let radius = kind.radius();
     let span = kind.hit_span();
     // x→col offset, inverse of time's forward placement: cob center = col*80−7 (so +7),
@@ -190,7 +177,7 @@ pub fn run(
     }
     outln!();
 
-    for v in tables::select(zombies) {
+    for v in selected {
         let Some((col, off, min_cs)) = wave_lookup(v, wave) else {
             continue;
         };
@@ -219,13 +206,22 @@ pub fn run(
         let min_coord = median(lo, hi, min_x); // B36: right-bound coordinate
         let max_coord = median(lo, hi, max_x); // B37: left-bound coordinate
 
-        // horizontal reach of the explosion at height `center` on the given row relation.
+        // Whole batch outside the damage domain: no landing hits any of it.
+        let none = max_x < lo || min_x > hi;
+
+        // horizontal reach of the explosion at height `center` on the given row relation,
+        // taking the worst of the variant's jump phases.
         let reach_at = |rel_off: i32, center: f64| -> Option<f64> {
             let zombie_y = geom.same_y + rel_off as f64 * geom.spacing + zombie_y_shift(v.key);
-            let equiv_y = zombie_y - v.h as f64 + pogo_dy(v.key, rel_off);
-            let def_top = equiv_y + v.def_y.0 as f64;
-            let def_bot = equiv_y + v.def_y.1 as f64;
-            let ydist = (def_top - center).max(center - def_bot).max(0.0);
+            let ydist = jump_offsets(v.key)
+                .iter()
+                .map(|dy| {
+                    let equiv_y = zombie_y - v.h as f64 + dy;
+                    let def_top = equiv_y + v.def_y.0 as f64;
+                    let def_bot = equiv_y + v.def_y.1 as f64;
+                    (def_top - center).max(center - def_bot).max(0.0)
+                })
+                .fold(0.0, f64::max);
             // beyond the radius there is no horizontal reach -> can't hit this row
             (ydist <= radius).then(|| (radius * radius - ydist * ydist).sqrt().trunc())
         };
@@ -233,6 +229,10 @@ pub fn run(
         // landing-column range for each row-relation.
         let mut cells: Vec<String> = Vec::with_capacity(rel_offs.len());
         for &rel_off in &rel_offs {
+            if none {
+                cells.push("—".to_string());
+                continue;
+            }
             if geom.roof_doom {
                 // The doom's y changes with its grid column, so the window is not a single
                 // interval in x: test each plantable integer column at its own height.
@@ -264,7 +264,13 @@ pub fn run(
             "  {:<16} {:<13} {:<4}",
             v.key,
             format!("{}~{}", fmt_col(min_x), fmt_col(max_x)),
-            if full { "√" } else { "" },
+            if full {
+                "√"
+            } else if none {
+                "×"
+            } else {
+                ""
+            },
         );
         for (i, s) in cells.iter().enumerate() {
             if i + 1 == cells.len() {

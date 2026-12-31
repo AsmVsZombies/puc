@@ -2,7 +2,7 @@
 //! placement (scene, kind, row, col), report for each hittable row the explosion-time window
 //! during which the cob collects each zombie variant in that row.
 
-use super::{median, wave_lookup, ExplodeKind, SceneArg, Wave};
+use super::{jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave};
 use crate::tables::{self, FAST, SLOW};
 
 struct Explosion {
@@ -110,14 +110,6 @@ fn first_cs_lt(raw: &[f32], thr: f64) -> i32 {
         .unwrap_or(raw.len() as i32)
 }
 
-// per-lane equivalent-y offsets to evaluate (pogo jumps in two phases -> worst-case ydist).
-fn equiv_offsets(key: &str) -> &'static [f64] {
-    match key {
-        "pogo" => &[-9.0, -49.0],
-        _ => &[0.0],
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     scene: SceneArg,
@@ -132,6 +124,7 @@ pub fn run(
         return Err(t!("time_bad_col").to_string());
     }
     let ex = explosion(scene, kind, row, col, roof_tail)?;
+    let selected = tables::select(zombies)?;
 
     let wave_name = match wave {
         Wave::Normal => "normal",
@@ -162,7 +155,7 @@ pub fn run(
     }
     outln!();
 
-    for v in tables::select(zombies) {
+    for v in selected {
         let Some((col_name, off, min_cs)) = wave_lookup(v, wave) else {
             continue;
         };
@@ -178,7 +171,7 @@ pub fn run(
 
             // worst-case horizontal reach over the variant's jump phases.
             let mut ydist_max: f64 = 0.0;
-            for &dy in equiv_offsets(v.key) {
+            for &dy in jump_offsets(v.key) {
                 let equiv_y = zombie_y - v.h as f64 + dy;
                 let def_top = equiv_y + v.def_y.0 as f64;
                 let def_bot = equiv_y + v.def_y.1 as f64;

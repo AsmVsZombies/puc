@@ -249,23 +249,35 @@ lazy_static::lazy_static! {
 }
 
 /// Find variants matching a user `--zombies` filter (comma-separated keys); `None` = all.
-pub fn select<'a>(filter: Option<&str>) -> Vec<&'a Variant> {
-    match filter {
-        None => VARIANTS.iter().collect(),
-        Some(f) => {
-            let wanted: Vec<&str> = f
-                .split(',')
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            VARIANTS
-                .iter()
-                .filter(|v| wanted.contains(&v.key))
-                .collect()
-        }
+/// Unknown keys are an error that lists the valid ones.
+pub fn select<'a>(filter: Option<&str>) -> Result<Vec<&'a Variant>, String> {
+    let Some(f) = filter else {
+        return Ok(VARIANTS.iter().collect());
+    };
+    let wanted: Vec<&str> = f
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let unknown: Vec<&str> = wanted
+        .iter()
+        .copied()
+        .filter(|w| !VARIANTS.iter().any(|v| v.key == *w))
+        .collect();
+    if !unknown.is_empty() {
+        let valid: Vec<&str> = VARIANTS.iter().map(|v| v.key).collect();
+        return Err(t!(
+            "calc_unknown_zombies",
+            keys = unknown.join(","),
+            valid = valid.join(",")
+        )
+        .to_string());
     }
+    Ok(VARIANTS
+        .iter()
+        .filter(|v| wanted.contains(&v.key))
+        .collect())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

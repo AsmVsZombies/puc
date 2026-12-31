@@ -95,6 +95,16 @@ pub fn parse_x_override(s: &str) -> Result<(i32, i32), String> {
     }
 }
 
+/// Equivalent-y offsets to test for a variant. A jumping pogo's hit box sits 9..=49 px
+/// above its standing position (emulator pogo.cpp: dy = 40*f + 9), so both ends are
+/// checked and the worse one decides; other variants have a single offset of 0.
+pub fn jump_offsets(key: &str) -> &'static [f64] {
+    match key {
+        "pogo" => &[-9.0, -49.0],
+        _ => &[0.0],
+    }
+}
+
 /// MEDIAN(a,b,c) — clamps `c` into `[min(a,b), max(a,b)]`.
 pub fn median(a: f64, b: f64, c: f64) -> f64 {
     a + b + c - a.min(b).min(c) - a.max(b).max(c)

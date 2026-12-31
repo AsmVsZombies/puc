@@ -17,6 +17,45 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn run_err(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_puc"))
+        .args(args)
+        .output()
+        .expect("run puc");
+    assert!(!out.status.success(), "puc {args:?} unexpectedly succeeded");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn coord_pogo_uses_worst_jump_phase() {
+    // The hit box rises 9..=49 px; below the explosion row the lowest phase (-9) is
+    // the far one, which still lets the full 115 px reach through in pe.
+    let o = run(&["coord", "0", "--x", "700", "--zombies", "pogo"]);
+    assert!(o.contains("8.7125~10     7.875~10      7.85~10"), "{o}");
+}
+
+#[test]
+fn coord_marks_batch_outside_damage_domain() {
+    let o = run(&["coord", "0", "--x", "900", "--zombies", "gargantuar"]);
+    let row = o.lines().find(|l| l.contains("gargantuar")).unwrap();
+    assert!(row.contains('×'), "{row}");
+    assert_eq!(row.matches('—').count(), 3, "{row}");
+}
+
+#[test]
+fn unknown_zombie_keys_are_rejected() {
+    for args in [
+        &["coord", "300", "--zombies", "football,footbal"][..],
+        &["time", "pe", "cob", "2", "9", "--zombies", "footbal"][..],
+    ] {
+        let err = run_err(args);
+        assert!(
+            err.contains("footbal") && err.contains("football,dancing"),
+            "{err}"
+        );
+    }
+}
+
 #[test]
 fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
