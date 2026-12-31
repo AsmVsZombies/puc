@@ -5,7 +5,14 @@ use super::chain::{self, Path, Side};
 use crate::zmc::ZombieType;
 use std::collections::BTreeMap;
 
-fn cov(scene: &str, ty: &str, dx: Option<f32>, x0: i64, ticks: i32, ice: &[(i32, i32)]) -> BTreeMap<i32, f64> {
+fn cov(
+    scene: &str,
+    ty: &str,
+    dx: Option<f32>,
+    x0: i64,
+    ticks: i32,
+    ice: &[(i32, i32)],
+) -> BTreeMap<i32, f64> {
     let exe = std::env::var("COV_EXE").expect("COV_EXE");
     let mut args: Vec<String> = vec![
         scene.into(),
@@ -20,12 +27,17 @@ fn cov(scene: &str, ty: &str, dx: Option<f32>, x0: i64, ticks: i32, ice: &[(i32,
         args.push(t.to_string());
         args.push(f.to_string());
     }
-    let out = std::process::Command::new(exe).args(&args).output().unwrap();
+    let out = std::process::Command::new(exe)
+        .args(&args)
+        .output()
+        .unwrap();
     let s = String::from_utf8(out.stdout).unwrap();
     let mut m = BTreeMap::new();
     for l in s.lines().skip(1) {
         let mut it = l.split_whitespace();
-        let (Some(t), Some(x)) = (it.next(), it.next()) else { continue };
+        let (Some(t), Some(x)) = (it.next(), it.next()) else {
+            continue;
+        };
         if let (Ok(t), Ok(x)) = (t.parse::<i32>(), x.parse::<f64>()) {
             m.insert(t, x);
         }
@@ -55,7 +67,9 @@ fn compare(name: &str, p: &Path, c: &BTreeMap<i32, f64>) {
     let mut worst: BTreeMap<u8, (f64, i32)> = BTreeMap::new();
     let mut first_bad: Option<(i32, u8, f64, f64)> = None;
     for (&t, &x) in c {
-        let Some(&px) = p.x.get(t as usize) else { continue };
+        let Some(&px) = p.x.get(t as usize) else {
+            continue;
+        };
         let ph = p.phase[t as usize];
         let d = (px - x).abs();
         let e = worst.entry(ph).or_insert((0.0, 0));
@@ -91,13 +105,25 @@ fn gate_zomboni() {
 
 type Run = fn(Side, &chain::Pop, &[i32], i32) -> Path;
 
-fn gate(name: &str, ty: &str, scene: &str, run: Run, sides: &[(f32, i64, Side)], ices: &[&[i32]], ticks: i32) {
+fn gate(
+    name: &str,
+    ty: &str,
+    scene: &str,
+    run: Run,
+    sides: &[(f32, i64, Side)],
+    ices: &[&[i32]],
+    ticks: i32,
+) {
     for &(dx, x0, side) in sides {
         let pop = chain::lock(dx, x0);
         for ice in ices {
             let p = run(side, &pop, ice, ticks);
             let c = cov(scene, ty, Some(dx), x0, ticks, &lengths(side, ice));
-            compare(&format!("{name} dx={dx} x0={x0} {side:?} ice={ice:?}"), &p, &c);
+            compare(
+                &format!("{name} dx={dx} x0={x0} {side:?} ice={ice:?}"),
+                &p,
+                &c,
+            );
         }
     }
 }
@@ -157,7 +183,9 @@ fn duck_flag(side: Side, pop: &chain::Pop, ice: &[i32], t: i32) -> Path {
 fn bound(name: &str, p: &Path, c: &BTreeMap<i32, f64>, side: Side) {
     let mut worst = (0.0f64, 0);
     for (&t, &x) in c {
-        let Some(&px) = p.x.get(t as usize) else { continue };
+        let Some(&px) = p.x.get(t as usize) else {
+            continue;
+        };
         let ahead = match side {
             Side::Fast => px - x,
             Side::Slow => x - px,
@@ -166,7 +194,12 @@ fn bound(name: &str, p: &Path, c: &BTreeMap<i32, f64>, side: Side) {
             worst = (ahead, t);
         }
     }
-    println!("{name}: len sim {} cov_last {} | worst violation {:?}", p.x.len(), c.keys().last().unwrap(), worst);
+    println!(
+        "{name}: len sim {} cov_last {} | worst violation {:?}",
+        p.x.len(),
+        c.keys().last().unwrap(),
+        worst
+    );
 }
 
 #[test]
@@ -177,7 +210,12 @@ fn gate_duck() {
         for ice in [&[][..], &[100], &[600], &[1500], &[1500, 2700]] {
             let p = duck_reg(side, &pop, ice, 7000);
             let c = cov("pool", "zombie", Some(dx), x0, 7000, &lengths(side, ice));
-            bound(&format!("duck dx={dx} x0={x0} {side:?} ice={ice:?}"), &p, &c, side);
+            bound(
+                &format!("duck dx={dx} x0={x0} {side:?} ice={ice:?}"),
+                &p,
+                &c,
+                side,
+            );
         }
     }
     gate(
@@ -203,6 +241,22 @@ fn pogo(side: Side, pop: &chain::Pop, ice: &[i32], t: i32) -> Path {
 #[ignore]
 fn gate_constant() {
     let ices: &[&[i32]] = &[&[], &[1], &[300, 1500]];
-    gate("balloon", "balloon", "day", balloon, &[(0.37, 780, Side::Fast), (0.23, 819, Side::Slow)], ices, 3000);
-    gate("pogo", "pogo", "day", pogo, &[(0.45, 780, Side::Fast), (0.45, 819, Side::Slow)], ices, 2500);
+    gate(
+        "balloon",
+        "balloon",
+        "day",
+        balloon,
+        &[(0.37, 780, Side::Fast), (0.23, 819, Side::Slow)],
+        ices,
+        3000,
+    );
+    gate(
+        "pogo",
+        "pogo",
+        "day",
+        pogo,
+        &[(0.45, 780, Side::Fast), (0.45, 819, Side::Slow)],
+        ices,
+        2500,
+    );
 }

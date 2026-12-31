@@ -165,7 +165,11 @@ fn run_calc(command: Command) -> Result<(), String> {
             ice,
         } => {
             let x_override = x.as_deref().map(calc::parse_x_override).transpose()?;
-            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
+            let ice = ice
+                .as_deref()
+                .map(calc::parse_ice)
+                .transpose()?
+                .unwrap_or_default();
             calc::coord::run(
                 time,
                 wave,
@@ -187,8 +191,21 @@ fn run_calc(command: Command) -> Result<(), String> {
             zombies,
             ice,
         } => {
-            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
-            calc::time::run(scene, kind, row, col, wave, roof_tail, zombies.as_deref(), &ice)
+            let ice = ice
+                .as_deref()
+                .map(calc::parse_ice)
+                .transpose()?
+                .unwrap_or_default();
+            calc::time::run(
+                scene,
+                kind,
+                row,
+                col,
+                wave,
+                roof_tail,
+                zombies.as_deref(),
+                &ice,
+            )
         }
         Command::Extreme {
             slow,
@@ -197,7 +214,11 @@ fn run_calc(command: Command) -> Result<(), String> {
             ice,
             ..
         } => {
-            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
+            let ice = ice
+                .as_deref()
+                .map(calc::parse_ice)
+                .transpose()?
+                .unwrap_or_default();
             let speed = if slow {
                 calc::extreme::Speed::Slow
             } else {

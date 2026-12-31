@@ -567,7 +567,7 @@ pub fn zomboni(side: Side, pop: &Pop, t_end: i32) -> Path {
                 if r < 1.0 {
                     (r * -0.1999999992549419 + 0.25) as f32
                 } else {
-                    0.050000001f32
+                    0.05f32
                 }
             } else {
                 0.25
@@ -595,14 +595,21 @@ pub struct DcStep {
 /// One side of a DC walker: every tick redraws speed and restarts the animation, so the walked
 /// distance is a sum of i.i.d. steps; the side is the mean ± 5σ, clamped to the physical
 /// bounds. `pool`: the lane has water (int x < 680 enters, int x <= -6 leaves).
-pub fn dc(side: Side, pop: &Pop, ice: &[i32], land: DcStep, swim: Option<DcStep>, t_end: i32) -> Path {
+pub fn dc(
+    side: Side,
+    pop: &Pop,
+    ice: &[i32],
+    land: DcStep,
+    swim: Option<DcStep>,
+    t_end: i32,
+) -> Path {
     let x0 = spawn_x(pop, side);
     let mut s = Sim::new(side, ice, x0, 1, t_end);
     let (mut mean, mut var, mut lo, mut hi) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut water = false;
     while s.running() {
         let prev = s.int_x();
-        if let Some(_) = swim {
+        if swim.is_some() {
             water = if water { prev > -6 } else { prev < 680 };
         }
         let up = s.begin(if water { WATER } else { LAND });

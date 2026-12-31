@@ -301,7 +301,9 @@ impl PucServer {
             Ok(v) => v.unwrap_or_default(),
             Err(e) => return bad_args(e),
         };
-        finish(crate::capture(|| calc::extreme::run(speed, ty, &p.walk, &ice)))
+        finish(crate::capture(|| {
+            calc::extreme::run(speed, ty, &p.walk, &ice)
+        }))
     }
 
     #[tool(

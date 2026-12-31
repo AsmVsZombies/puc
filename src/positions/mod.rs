@@ -28,7 +28,9 @@ pub struct Track {
 
 impl Track {
     pub fn at(&self, t: i32) -> Option<(f64, f64)> {
-        usize::try_from(t).ok().and_then(|i| self.x.get(i).copied().flatten())
+        usize::try_from(t)
+            .ok()
+            .and_then(|i| self.x.get(i).copied().flatten())
     }
 
     /// Entries for ticks `0..len`.
@@ -190,13 +192,16 @@ pub fn garg_x(ice: &[i32], tick: i32) -> (f32, f32) {
 }
 
 // Process-wide so a long-running MCP server also reuses results; bounded.
-static GARG: LazyLock<Mutex<HashMap<(Vec<i32>, i32), (f32, f32)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type GargCache = HashMap<(Vec<i32>, i32), (f32, f32)>;
+static GARG: LazyLock<Mutex<GargCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const GARG_CAP: usize = 4096;
 
 // Constant-speed land walkers are replayed in f32 (`chain::constant`) instead.
 fn animated(t: ZombieType) -> bool {
-    !matches!(zmc::zombie_data(t).movement_type, zmc::MovementType::Constant)
+    !matches!(
+        zmc::zombie_data(t).movement_type,
+        zmc::MovementType::Constant
+    )
 }
 
 fn land(t: ZombieType) -> Walk {
@@ -221,8 +226,8 @@ struct Dx {
 }
 
 // Most recently used last; small because one all-ticks walk can be ~100 kB.
-static WALKS: LazyLock<Mutex<Vec<(ZombieType, Vec<i32>, Arc<Dx>)>>> =
-    LazyLock::new(|| Mutex::new(Vec::new()));
+type WalkCache = Vec<(ZombieType, Vec<i32>, Arc<Dx>)>;
+static WALKS: LazyLock<Mutex<WalkCache>> = LazyLock::new(|| Mutex::new(Vec::new()));
 const WALKS_CAP: usize = 8;
 
 fn walk_range(t: ZombieType, ice: &[i32], from: i32, to: i32) -> Arc<Dx> {

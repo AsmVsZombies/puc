@@ -241,7 +241,10 @@ fn digger_rows_follow_phases() {
         "{o}"
     );
     let o = run(&["coord", "1356", "--zombies", "digger,digger_reverse"]);
-    assert!(o.contains("  digger ") && o.contains("digger_reverse"), "{o}");
+    assert!(
+        o.contains("  digger ") && o.contains("digger_reverse"),
+        "{o}"
+    );
     let o = run(&["coord", "1357", "--zombies", "digger,digger_reverse"]);
     assert!(
         !o.contains("  digger ") && o.contains("digger_reverse"),

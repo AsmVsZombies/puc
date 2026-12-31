@@ -115,6 +115,7 @@ fn zombie_y_shift(key: &str) -> f64 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     time: i32,
     wave: Wave,
