@@ -333,6 +333,15 @@ fn time_back_matches_sheet() {
 }
 
 #[test]
+fn time_window_truncates_x_toward_zero() {
+    // Row 1's left bound is x = 0 (center 193 - reach 115 - defx 78). The game truncates x
+    // toward zero, so the fastest ladder still counts as 0 while x is in (-1, 0) (ticks 1962..=1966).
+    let o = run(&["time", "de", "cob", "1", "2.5", "--zombies", "ladder"]);
+    let row = o.lines().find(|l| l.contains("ladder")).unwrap();
+    assert_eq!(row.split_whitespace().nth(1), Some("1441~1966"), "{row}");
+}
+
+#[test]
 fn seml_reuse_loop() {
     let o = run(&["seml", "reuse", "tests/fixtures/reuse_loop.seml"]);
     assert!(o.contains("seml reuse ncobs=15 loop=true"), "{o}");

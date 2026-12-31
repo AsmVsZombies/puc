@@ -97,16 +97,18 @@ fn roof_cob_xy(col: f64, row: i32, tail: i32) -> (f64, f64) {
 }
 
 /// Effect ticks (position tick + `delay`) whose position tick is in `wc`'s valid range and has
-/// the whole batch (fast and slow realizations) in `[lo_thr, hi_thr)` after the wave offset.
+/// the whole batch (fast and slow realizations) at integer x in `[lo, hi]` after the wave offset.
+/// The game tests `(int)x`, truncation toward zero, so x in (-1, 0) counts as 0.
 /// Checked per tick because positions are not monotone for every variant (digger_reverse walks
 /// right, newspaper sways).
-fn window(wc: &WaveCol, lo_thr: f64, hi_thr: f64, delay: i32) -> Ticks {
+fn window(wc: &WaveCol, lo: i32, hi: i32, delay: i32) -> Ticks {
     let fast = FAST.raw(&wc.col);
     let slow = SLOW.raw(&wc.col);
     let flags: Vec<bool> = (wc.min_cs..=wc.max_cs)
         .map(|t| {
-            let (f, s) = (fast[t as usize] as f64, slow[t as usize] as f64);
-            f.max(s) < hi_thr - wc.off && f.min(s) >= lo_thr - wc.off
+            let f = (fast[t as usize] as f64 + wc.off) as i32;
+            let s = (slow[t as usize] as f64 + wc.off) as i32;
+            lo <= f.min(s) && f.max(s) <= hi
         })
         .collect();
     Ticks::from_flags(wc.min_cs + delay, &flags, false)
@@ -193,18 +195,9 @@ pub fn run(
             }
             let coord_min = median(dmg_lo, dmg_hi, coord_min_raw.max(dmg_lo)); // already >= dmg_lo
             let coord_max = (ex.x + reach - v.def_x.0 as f64).min(dmg_hi); // C38
-            let cm = if coord_min < 0.0 {
-                coord_min - 1.0
-            } else {
-                coord_min
-            };
-            let c_big = if coord_max < 0.0 {
-                coord_max - 1.0
-            } else {
-                coord_max
-            };
 
-            let ticks = window(&wc, cm, c_big + 0.9999, kind.effect_delay());
+            // Both bounds are integers: the center, the truncated reach and the box offsets are.
+            let ticks = window(&wc, coord_min as i32, coord_max as i32, kind.effect_delay());
             if ticks.is_empty() {
                 cells.push("—".to_string());
             } else {
