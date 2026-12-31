@@ -532,6 +532,27 @@ pub fn duck(t: ZombieType, side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Pa
     s.out
 }
 
+/// Constant-speed walker (balloon, pogo, catapult): the game's f32 `x -= dx` (× 0.4 slowed).
+/// The extremes are the speed and spawn endpoints, since f32 rounding is monotone.
+pub fn constant(t: ZombieType, side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
+    let d = zmc::zombie_data(t);
+    let dx = side_speed(pop, d.speed, side);
+    let rules = if d.freeze_immune { UNFREEZABLE } else { LAND };
+    let mut s = Sim::new(side, ice, spawn_x(pop, side), 1, t_end);
+    let edge = edge_x(t);
+    while s.running() {
+        let up = s.begin(rules);
+        if up.moving {
+            s.constant(dx, true, up.slowed);
+        }
+        if s.int_x() <= edge {
+            break;
+        }
+        s.push(1);
+    }
+    s.out
+}
+
 /// Zomboni: speed 0.25 down to 0.05 with x (fixed below x = 400); ignores ice.
 pub fn zomboni(side: Side, pop: &Pop, t_end: i32) -> Path {
     let mut s = Sim::new(side, &[], spawn_x(pop, side), 1, t_end);

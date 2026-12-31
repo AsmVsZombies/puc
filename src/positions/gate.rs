@@ -190,3 +190,19 @@ fn gate_duck() {
         4000,
     );
 }
+
+fn balloon(side: Side, pop: &chain::Pop, ice: &[i32], t: i32) -> Path {
+    chain::constant(ZombieType::Balloon, side, pop, ice, t)
+}
+
+fn pogo(side: Side, pop: &chain::Pop, ice: &[i32], t: i32) -> Path {
+    chain::constant(ZombieType::Pogo, side, pop, ice, t)
+}
+
+#[test]
+#[ignore]
+fn gate_constant() {
+    let ices: &[&[i32]] = &[&[], &[1], &[300, 1500]];
+    gate("balloon", "balloon", "day", balloon, &[(0.37, 780, Side::Fast), (0.23, 819, Side::Slow)], ices, 3000);
+    gate("pogo", "pogo", "day", pogo, &[(0.45, 780, Side::Fast), (0.45, 819, Side::Slow)], ices, 2500);
+}

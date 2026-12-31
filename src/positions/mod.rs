@@ -80,7 +80,7 @@ pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64
     }
     let ice = effective(ice);
     match v.model {
-        Model::Walk => {
+        Model::Walk if animated(v.base) => {
             let info = walk_info(v, wave, &ice, None);
             if tick < info.min_cs || tick > info.end {
                 return None;
@@ -102,7 +102,7 @@ pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -
     }
     let ice = effective(ice);
     match v.model {
-        Model::Walk => {
+        Model::Walk if animated(v.base) => {
             let info = walk_info(v, wave, &ice, bounds);
             let from = info.min_cs.max(info.from);
             let end = info.end.min(info.cut);
@@ -151,7 +151,7 @@ pub fn x_motion(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64,
     }
     let ice = effective(ice);
     match v.model {
-        Model::Walk => {
+        Model::Walk if animated(v.base) => {
             let (s0, s1) = spawn(v.base, wave);
             let (lo, hi) = land(v.base).dx_at(&rel(&ice), i64::from(tick));
             Some((to_x(s0, hi), to_x(s1, lo)))
@@ -193,6 +193,11 @@ pub fn garg_x(ice: &[i32], tick: i32) -> (f32, f32) {
 static GARG: LazyLock<Mutex<HashMap<(Vec<i32>, i32), (f32, f32)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 const GARG_CAP: usize = 4096;
+
+// Constant-speed land walkers are replayed in f32 (`chain::constant`) instead.
+fn animated(t: ZombieType) -> bool {
+    !matches!(zmc::zombie_data(t).movement_type, zmc::MovementType::Constant)
+}
 
 fn land(t: ZombieType) -> Walk {
     Walk::land(t).expect("zmc land walker")
@@ -357,7 +362,7 @@ fn sides(v: &Variant, wave: Wave, ice: &[i32], t_end: i32) -> (Path, Path, u8) {
                 chain::dc(side, &pop, ice, land, pool.then_some(DC_SWIM), t_end)
             }
             Model::Dancing => dancing(side, &pop, ice, t_end),
-            Model::Walk => unreachable!(),
+            Model::Walk => chain::constant(v.base, side, &pop, ice, t_end),
         }
     };
     let (f, s) = rayon::join(|| run(Side::Fast), || run(Side::Slow));
