@@ -74,7 +74,7 @@ struct CoordParams {
     #[serde(default)]
     wave: Option<String>,
     /// 爆炸类型："cob" 或 "doom"。默认 "cob"。doom 命中范围更广，输出可达 7 个相对行
-    /// （收上3…收本…收下3），落点列以整数格 1..9 显示（屋顶 doom 无需 roof_tail）。
+    /// （收上3行…收本行…收下3行），落点列以整数格 1..9 显示（屋顶 doom 无需 roof_tail）。
     #[serde(default)]
     kind: Option<String>,
     /// 场地："de"（前院）、"pe"（泳池/后院）、"re"（屋顶）。默认 "pe"。
@@ -191,7 +191,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_coord",
-        description = "落点计算器：给定爆炸生效时机，对每种僵尸类型计算收上/本/下行的落点列范围。"
+        description = "落点计算器：给定爆炸生效时机，对每种僵尸类型计算收上行/收本行/收下行的落点列范围。"
     )]
     fn puc_coord(&self, Parameters(p): Parameters<CoordParams>) -> CallToolResult {
         let wave = match opt_enum::<Wave>(p.wave.as_deref(), Wave::Normal, "wave") {
@@ -257,7 +257,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_extreme",
-        description = "慢速/快速计算器：给定僵尸类型（garg/ladder/jack；默认 garg）和多段行走时间，计算极限坐标。speed=\"fast\"（默认）给出最靠前坐标 + 巨人正好不伤列；speed=\"slow\" 给出最靠后坐标 + 巨人安全落点列（全收两行 / 后院收三 / 前院收三）。ladder/jack 仅给出坐标。"
+        description = "慢速/快速计算器：给定僵尸类型（garg/ladder/jack；默认 garg）和多段行走时间，计算极限坐标。speed=\"fast\"（默认）给出最靠前坐标 + 巨人正好不伤列；speed=\"slow\" 给出最靠后坐标 + 巨人安全落点列（two_rows 收两行 / three_rows_pe 后院收三行 / three_rows_de 前院收三行）。ladder/jack 仅给出坐标。"
     )]
     fn puc_extreme(&self, Parameters(p): Parameters<ExtremeParams>) -> CallToolResult {
         let speed = match opt_enum::<calc::extreme::Speed>(

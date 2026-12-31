@@ -1,8 +1,8 @@
 //! `puc coord` — 落点计算器 (landing-point calculator).
 //!
 //! Given a wave + explosion time, for each zombie variant look up its x-range (fast/slow batch)
-//! at that time and report the cob/doom landing-column window (per hit-row-relation
-//! above/same/below in the chosen scene) that fully damages it, plus a 全伤 flag.
+//! at that time and report the cob/doom landing-column window (per row relative to the
+//! explosion: 收上行/收本行/收下行 in the chosen scene) that fully damages it, plus a 全伤 flag.
 
 use super::{fmt_col, fmt_range, jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave};
 use crate::tables::{self, FAST, SLOW};
@@ -70,22 +70,16 @@ fn scene_geom(
     })
 }
 
-// Header label for a hit-row relative to the explosion row. `rel_off` < 0 is above,
-// 0 is same, > 0 is below. Cob (span 1) keeps the bare 收上/收本/收下 labels; doom
-// numbers them (收上3 … 收本 … 收下3).
+// Header label for a hit-row relative to the explosion row (the exploder is the subject).
+// `rel_off` < 0 is above, 0 is same, > 0 is below. Cob (span 1) uses 收上行/收本行/收下行;
+// doom numbers the offset (收上3行 … 收本行 … 收下3行).
 fn rel_label(rel_off: i32, span: i32) -> String {
-    if rel_off == 0 {
-        t!("coord_hdr_same").to_string()
-    } else if rel_off < 0 {
-        if span == 1 {
-            t!("coord_hdr_above").to_string()
-        } else {
-            format!("{}{}", t!("coord_hdr_above"), -rel_off)
-        }
-    } else if span == 1 {
-        t!("coord_hdr_below").to_string()
-    } else {
-        format!("{}{}", t!("coord_hdr_below"), rel_off)
+    match (rel_off.signum(), span) {
+        (0, _) => t!("coord_hdr_same").to_string(),
+        (-1, 1) => t!("coord_hdr_above").to_string(),
+        (-1, _) => t!("coord_hdr_above_n", n = -rel_off).to_string(),
+        (_, 1) => t!("coord_hdr_below").to_string(),
+        _ => t!("coord_hdr_below_n", n = rel_off).to_string(),
     }
 }
 

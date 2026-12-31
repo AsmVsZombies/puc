@@ -338,15 +338,15 @@ seml_by_row:
 seml_by_effective_ops:
   en: "by effective ops:"
   zh: "按有效操作:"
-seml_dmg_upper:
-  en: "dmg↑"
-  zh: "炮伤↑"
-seml_dmg_same:
-  en: "dmg="
-  zh: "炮伤="
-seml_dmg_lower:
-  en: "dmg↓"
-  zh: "炮伤↓"
+seml_blast_above:
+  en: "above"
+  zh: "炸上行"
+seml_blast_same:
+  en: "same"
+  zh: "炸本行"
+seml_blast_below:
+  en: "below"
+  zh: "炸下行"
 seml_hp_loss:
   en: "hp loss"
   zh: "损伤"
@@ -359,15 +359,15 @@ seml_refresh_total:
 seml_none:
   en: "none"
   zh: "无"
-seml_row_upper:
-  en: "row↑"
-  zh: "炮行↑"
-seml_row_same:
-  en: "row="
-  zh: "炮行="
-seml_row_lower:
-  en: "row↓"
-  zh: "炮行↓"
+seml_pogo_above:
+  en: "above"
+  zh: "收上行"
+seml_pogo_same:
+  en: "same"
+  zh: "收本行"
+seml_pogo_below:
+  en: "below"
+  zh: "收下行"
 seml_hit_rate:
   en: "hit%"
   zh: "受击率"

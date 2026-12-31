@@ -103,9 +103,9 @@ fn circle_rectangle_intersect(
 
 #[derive(Clone)]
 pub enum DelayMode {
-    Delay1, // 拦一行（下）
-    Delay2, // 拦两行（本、下）
-    Delay3, // 拦三行（上、本、下）
+    Delay1, // 拦下行
+    Delay2, // 拦两行（本行 + 下行）
+    Delay3, // 拦三行（上行 + 本行 + 下行）
 }
 
 /// Garg row relative to the cob row.

@@ -159,7 +159,7 @@ fn roof_hit_nohit() {
         "pe; hit",
         &[
             "garg_x=801",
-            "same_below=676(col=8.45)",
+            "two_rows=676(col=8.45)",
             "three_rows=683(col=8.5375)",
         ],
     );

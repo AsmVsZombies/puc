@@ -1,7 +1,7 @@
 //! `puc ipp` — 热过渡 (hot transition).
 //!
 //! Given a transition timing, compute the landing-column windows that hit both the
-//! zomboni (冰车) and the digger (矿工) together — for back/front yard (收二/收三) and roof
+//! zomboni (冰车) and the digger (矿工) together — for back/front yard (收两行/收三行) and roof
 //! per cob column.
 //!
 //! When the accelerated-wave length (`wave_len`) is supplied, also compute the garg
@@ -105,17 +105,17 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
     outln!(
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_back"),
-        t!("ipp_c2"),
+        t!("ipp_two_rows"),
         fmt_ipp_range(b2l, b2h),
-        t!("ipp_c3"),
+        t!("ipp_three_rows"),
         fmt_ipp_range(b3l, b3h)
     );
     outln!(
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_front"),
-        t!("ipp_c2"),
+        t!("ipp_two_rows"),
         fmt_ipp_range(f2l, f2h),
-        t!("ipp_c3"),
+        t!("ipp_three_rows"),
         fmt_ipp_range(f3l, f3h)
     );
 

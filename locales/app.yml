@@ -199,13 +199,19 @@ coord_hdr_full:
   zh: "全伤"
 coord_hdr_above:
   en: "above"
-  zh: "收上"
+  zh: "收上行"
 coord_hdr_same:
   en: "same"
-  zh: "收本"
+  zh: "收本行"
 coord_hdr_below:
   en: "below"
-  zh: "收下"
+  zh: "收下行"
+coord_hdr_above_n:
+  en: "above%{n}"
+  zh: "收上%{n}行"
+coord_hdr_below_n:
+  en: "below%{n}"
+  zh: "收下%{n}行"
 
 # ── puc time ───────────────────────────────────────────────────────────
 time_bad_row:
@@ -240,24 +246,24 @@ ipp_back:
 ipp_front:
   en: "front"
   zh: "前院"
-ipp_c2:
-  en: "c2"
-  zh: "收二"
-ipp_c3:
-  en: "c3"
-  zh: "收三"
+ipp_two_rows:
+  en: "two_rows"
+  zh: "收两行"
+ipp_three_rows:
+  en: "three_rows"
+  zh: "收三行"
 ipp_roof:
   en: "roof(col)"
   zh: "屋顶(列)"
 ipp_above:
   en: "above"
-  zh: "收上"
+  zh: "收上行"
 ipp_same:
   en: "same"
-  zh: "收本"
+  zh: "收本行"
 ipp_below:
   en: "below"
-  zh: "收下"
+  zh: "收下行"
 
 # ── puc extreme + shared time guard ────────────────────────────────────
 extreme_need_walk:

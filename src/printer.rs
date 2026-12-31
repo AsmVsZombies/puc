@@ -253,12 +253,12 @@ pub fn format_hit_landing_x(scene: &game::Scene, max_garg_x: i32, cob_col: Optio
     let (above, same, below) = (hit(RelRow::Above), hit(RelRow::Same), hit(RelRow::Below));
     match scene {
         game::Scene::DE | game::Scene::PE => {
-            let same_below = merge_rows(&[&same, &below], i32::max);
+            let two_rows = merge_rows(&[&same, &below], i32::max);
             let three_rows = merge_rows(&[&above, &same, &below], i32::max);
             format!(
                 "hit garg_x={} {} {}",
                 max_garg_x,
-                fmt_by_row("same_below", &same_below),
+                fmt_by_row("two_rows", &two_rows),
                 fmt_by_row("three_rows", &three_rows),
             )
         }
@@ -286,11 +286,11 @@ pub fn format_nohit_landing_x(
     );
     match scene {
         game::Scene::DE | game::Scene::PE => {
-            let same_below = merge_rows(&[&same, &below], i32::min);
+            let two_rows = merge_rows(&[&same, &below], i32::min);
             format!(
                 "nohit garg_x={} {} {}",
                 min_garg_x,
-                fmt_by_row("same_below", &same_below),
+                fmt_by_row("two_rows", &two_rows),
                 fmt_by_row("above", &above),
             )
         }

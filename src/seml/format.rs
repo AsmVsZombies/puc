@@ -384,11 +384,14 @@ pub(super) struct ExplodeTick {
     pub hp: f64,
     pub hp_se: f64,
     pub total_se: f64,
+    /// 瞬伤 by the row the jack blasts, from the jack's view: 炸上行 / 炸本行 / 炸下行.
     pub rows: [f64; 3],
     pub rows_se: [f64; 3],
 }
 
-pub(super) const EXPLODE_ROWS: [&str; 3] = ["fromUpper", "fromSame", "fromLower"];
+// The emulator counts from the plant's view (fromUpper = jack in the row above the plant),
+// so the jack's 炸上行 (plant above the jack) is fromLower.
+pub(super) const EXPLODE_ROWS: [&str; 3] = ["fromLower", "fromSame", "fromUpper"];
 
 pub(super) fn explode_tick(
     li: &Value,
@@ -454,9 +457,9 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
         outln!(
             "    {:<8} {:<10} {:<10} {:<10} {:<12}",
             "tick",
-            t!("seml_dmg_upper"),
-            t!("seml_dmg_same"),
-            t!("seml_dmg_lower"),
+            t!("seml_blast_above"),
+            t!("seml_blast_same"),
+            t!("seml_blast_below"),
             t!("seml_hp_loss")
         );
 
@@ -471,14 +474,14 @@ pub fn explode(v: &Value, _p: &Params, compact: bool) {
                 continue;
             }
             let t = explode_tick(li, sqs.get(idx), rbs.get(idx), repeat_n);
-            let [upper, same, lower] = t.rows;
+            let [above, same, below] = t.rows;
             let hp = t.hp;
             outln!(
                 "    {:<8} {:<10.3} {:<10.3} {:<10.3} {:<12.3}",
                 tick,
-                upper,
+                above,
                 same,
-                lower,
+                below,
                 hp,
             );
         }
@@ -527,8 +530,9 @@ mod explode_tick_tests {
         assert!((t.explode - 300.0).abs() < 1e-9);
         assert!(t.explode_se.abs() < 1e-9);
         assert!((t.total_se - 2.0).abs() < 1e-9);
-        assert_eq!(t.rows, [150.0, 150.0, 0.0]);
-        assert!((t.rows_se[0] - 150.0).abs() < 1e-9);
+        // fromUpper (jack above the plant) is the jack's 炸下行, the last slot.
+        assert_eq!(t.rows, [0.0, 150.0, 150.0]);
+        assert!((t.rows_se[2] - 150.0).abs() < 1e-9);
     }
 }
 // --- refresh ----------------------------------------------------------------
@@ -731,9 +735,9 @@ pub fn pogo(v: &Value, _p: &Params, compact: bool) {
     outln!(
         "  {:<8} {:<14} {:<14} {:<14}",
         "tick",
-        t!("seml_row_upper"),
-        t!("seml_row_same"),
-        t!("seml_row_lower")
+        t!("seml_pogo_above"),
+        t!("seml_pogo_same"),
+        t!("seml_pogo_below")
     );
 
     let fmt_range = |r: &Value| -> String {
@@ -760,7 +764,10 @@ pub fn pogo(v: &Value, _p: &Params, compact: bool) {
             continue;
         }
         let ranges = arr(t, "ranges");
+        // Range k is for the cob row pogoRow + (k - 1); the cob in the row below the pogo
+        // (k = 2) collects the row above it, so print 2, 1, 0 like the CSV.
         let cells: Vec<String> = (0..3)
+            .rev()
             .map(|k| ranges.get(k).map(fmt_range).unwrap_or_else(|| "ERR".into()))
             .collect();
         outln!(

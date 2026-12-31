@@ -74,10 +74,10 @@ fn ipp_matches_sheet() {
     let o = run(&["ipp", "433", "--wave-len", "601"]);
     assert!(o.contains("garg_x=719.94"), "{o}");
     assert!(o.contains("cob_col=7.4125"), "{o}");
-    // 后院收二 7.4125~8.55, 收三 7.45~8.4625
+    // 后院收两行 7.4125~8.55, 收三行 7.45~8.4625
     assert!(o.contains("7.4125~8.55"), "{o}");
     assert!(o.contains("7.45~8.4625"), "{o}");
-    // 前院收二 7.425~8.5125, 收三 7.5125~8.375
+    // 前院收两行 7.425~8.5125, 收三行 7.5125~8.375
     assert!(o.contains("7.425~8.5125"), "{o}");
     assert!(o.contains("7.5125~8.375"), "{o}");
 }
@@ -87,8 +87,8 @@ fn extreme_slow_matches_sheet() {
     let o = run(&["extreme", "--slow", "755"]);
     assert!(o.contains("coord=760.904"), "{o}");
     assert!(o.contains("two_rows=7.9375"), "{o}");
-    assert!(o.contains("back_three=8.025"), "{o}");
-    assert!(o.contains("front_three=8.1125"), "{o}");
+    assert!(o.contains("three_rows_pe=8.025"), "{o}");
+    assert!(o.contains("three_rows_de=8.1125"), "{o}");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn coord_back_matches_sheet() {
         "--zombies",
         "regular,gargantuar,pogo,balloon",
     ]);
-    // regular: x 656~747, 收上/本/下 left bounds 8.5375 / 8.4375 / 8.45
+    // regular: x 656~747, 收上行/收本行/收下行 left bounds 8.5375 / 8.4375 / 8.45
     assert!(o.contains("656~747"), "{o}");
     assert!(o.contains("8.5375~10"), "{o}");
     assert!(o.contains("8.4375~10"), "{o}");
@@ -118,9 +118,9 @@ fn coord_back_matches_sheet() {
     // gargantuar 718~775, 8.2125 / 8.125
     assert!(o.contains("718~775"), "{o}");
     assert!(o.contains("8.2125~10"), "{o}");
-    // pogo 收上 6.3375, 收本 5.5
+    // pogo 收上行 6.3375, 收本行 5.5
     assert!(o.contains("6.3375~7.525"), "{o}");
-    // balloon 收上 7.625
+    // balloon 收上行 7.625
     assert!(o.contains("7.625~8.8125"), "{o}");
 }
 
@@ -136,7 +136,7 @@ fn coord_front_matches_sheet() {
         "--zombies",
         "regular,gargantuar",
     ]);
-    // front: regular 收上/本/下 = 8.625 / 8.4375 / 8.4875
+    // front: regular 收上行/收本行/收下行 = 8.625 / 8.4375 / 8.4875
     assert!(o.contains("8.625~10"), "{o}");
     assert!(o.contains("8.4875~10"), "{o}");
 }
@@ -159,8 +159,8 @@ fn coord_back_doom_matches() {
     ]);
     assert!(o.contains("kind=doom"), "{o}");
     // header carries the wide doom relations
-    assert!(o.contains("收上3") && o.contains("收下3"), "{o}");
-    // gargantuar 718~775, 收本 6.35~10, 收上1 6.4~10, 收下3 6.95~10
+    assert!(o.contains("收上3行") && o.contains("收下3行"), "{o}");
+    // gargantuar 718~775, 收本行 6.35~10, 收上1行 6.4~10, 收下3行 6.95~10
     assert!(o.contains("718~775"), "{o}");
     assert!(o.contains("6.35~10"), "{o}");
     assert!(o.contains("6.4~10"), "{o}");
@@ -191,7 +191,7 @@ fn coord_roof_doom_lists_integer_columns() {
         "--zombies",
         "regular",
     ]);
-    // regular 656~747: 收上3 only reaches col 9, 收上2 8~9, 收本 7~9
+    // regular 656~747: 收上3行 only reaches col 9, 收上2行 8~9, 收本行 7~9
     assert!(o.contains("656~747"), "{o}");
     assert!(o.contains("9~9"), "{o}");
     assert!(o.contains("8~9"), "{o}");

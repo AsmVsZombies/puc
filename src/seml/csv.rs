@@ -498,8 +498,15 @@ pub fn explode(v: &Value, p: &Params) -> String {
     let mut s = String::new();
 
     // Section labels row: ",炮伤" + n_waves commas, repeated for each group.
-    // 上行/本行/下行瞬伤 split 瞬伤 by the exploding jack's row relative to the plant.
-    const GROUPS: [&str; 6] = ["炮伤", "瞬伤", "损伤", "上行瞬伤", "本行瞬伤", "下行瞬伤"];
+    // 瞬伤 split by the row the jack blasts, from the jack's view (see explode_tick).
+    const GROUPS: [&str; 6] = [
+        "炮伤",
+        "瞬伤",
+        "损伤",
+        "炸上行瞬伤",
+        "炸本行瞬伤",
+        "炸下行瞬伤",
+    ];
     for label in GROUPS {
         s.push(',');
         s.push_str(label);

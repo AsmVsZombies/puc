@@ -4,7 +4,7 @@
 //! lane, sum their advance distances to get the extreme coordinate. Each segment advances from
 //! its type's spawn x `R = x_at(type, 0)`, so `coord = R − Σ(R − x_at(type, tᵢ))`; multiple walk
 //! times = same-lane stacked segments. `--slow` uses the least-advanced table and (for garg)
-//! reports 全收两行 / 后院收三 / 前院收三; `--fast` the most-advanced table and (for garg) the
+//! reports 收两行 / 后院收三行 / 前院收三行; `--fast` the most-advanced table and (for garg) the
 //! 正好不伤 (just-not-hitting) column. ladder / jack report the coordinate only.
 
 use super::fmt_col;
@@ -79,10 +79,10 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32]) -> Result<(), String> {
             Speed::Slow => {
                 // (rightmost cob that still hits the row above): (coord - dist)/80
                 line.push_str(&format!(
-                    " two_rows={} back_three={} front_three={}",
-                    fmt_col((c - 125.0) / 80.0), // 全收两行
-                    fmt_col((c - 118.0) / 80.0), // 后院收三
-                    fmt_col((c - 111.0) / 80.0), // 前院收三
+                    " two_rows={} three_rows_pe={} three_rows_de={}",
+                    fmt_col((c - 125.0) / 80.0), // 收两行
+                    fmt_col((c - 118.0) / 80.0), // 后院收三行
+                    fmt_col((c - 111.0) / 80.0), // 前院收三行
                 ));
             }
             Speed::Fast => {
