@@ -62,3 +62,12 @@ fn far_left_and_long_walks() {
     let (dx_min, _) = Walk::land(ZombieType::Balloon).unwrap().dx_at(&[], 4000);
     assert_eq!(dx_min, 3768 * 4000);
 }
+
+#[test]
+fn door_walks_like_regular() {
+    // ScreenDoor picks walk or walk2 at random like the other common zombies.
+    let a = Walk::land(ZombieType::ScreenDoor).unwrap().dx_all(&[1], 600);
+    let b = Walk::land(ZombieType::Regular).unwrap().dx_all(&[1], 600);
+    assert_eq!(a, b);
+    assert_eq!(zombie_data(ZombieType::Regular).alt_anim.as_ref().unwrap().len(), 41);
+}

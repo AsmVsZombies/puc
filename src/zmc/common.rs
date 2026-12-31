@@ -64,6 +64,8 @@ pub struct ZombieData {
     pub min_cs_normal: Option<i32>, // earliest valid lookup cs, normal wave
     pub min_cs_flag: Option<i32>,   // earliest valid lookup cs, flag wave
     pub coord_h: i32,               // 僵尸h (vertical render offset used by landing geometry)
+    /// Second ground track: the swim (pool-lane walkers) or the surfaced walk (digger).
+    pub alt_anim: Option<Vec<Num>>,
 }
 
 impl ZombieData {

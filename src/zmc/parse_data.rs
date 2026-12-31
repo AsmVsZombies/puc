@@ -38,6 +38,7 @@ struct RawZombieData {
     min_cs_flag: Option<i32>,
     #[serde(default)]
     h: i32,
+    alt_anim: Option<String>,
 }
 
 fn decimal_to_rational(decimal: &str) -> Num {
@@ -103,6 +104,7 @@ fn convert_zombie_data(data: RawZombieData) -> ZombieData {
         min_cs_normal: data.min_cs_normal,
         min_cs_flag: data.min_cs_flag,
         coord_h: data.h,
+        alt_anim: data.alt_anim.as_deref().map(parse_animation),
     };
 }
 
