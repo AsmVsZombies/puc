@@ -4,8 +4,8 @@
 //! at that time and report the cob/doom landing-column window (per row relative to the
 //! explosion: 收上行/收本行/收下行 in the chosen scene) that fully damages it, plus a 全伤 flag.
 
-use super::{fmt_col, fmt_range, jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave};
-use crate::tables::{self, FAST, SLOW};
+use super::{fmt_col, fmt_range, jump_offsets, median, ExplodeKind, SceneArg, Wave};
+use crate::{positions, variants};
 
 // 屋顶爆心y per cob-tail column (1..=8); index 0 unused.
 const ROOF_EXPLODE_Y: [f64; 9] = [0.0, 84.0, 104.0, 124.0, 144.0, 164.0, 184.0, 195.0, 195.0];
@@ -123,6 +123,7 @@ pub fn run(
     roof_tail: Option<i32>,
     x_override: Option<(i32, i32)>,
     zombies: Option<&str>,
+    ice: &[i32],
 ) -> Result<(), String> {
     if time < 0 {
         return Err(t!("calc_bad_time").to_string());
@@ -130,9 +131,14 @@ pub fn run(
     if kind == ExplodeKind::Doom && time < 1 {
         return Err(t!("coord_bad_doom_time").to_string());
     }
+    if !ice.is_empty() && x_override.is_some() {
+        return Err(t!("coord_ice_with_x").to_string());
+    }
+    // A doom acts in the plant phase and sees the positions at the end of the previous tick; the
+    // ice ticks keep their own clock.
     let pos_tick = time - kind.effect_delay();
     let geom = scene_geom(scene, kind, roof_tail)?;
-    let selected = tables::select(zombies)?;
+    let selected = variants::select(zombies)?;
     let radius = kind.radius();
     let span = kind.hit_span();
     // x→col offset, inverse of time's forward placement: cob center = col*80−7 (so +7),
@@ -176,21 +182,18 @@ pub fn run(
     outln!();
 
     for v in selected {
-        let Some(wc) = wave_lookup(v, wave) else {
+        if !positions::exists(v, wave) {
             continue;
-        };
-
-        // coordinate range [min_x, max_x]. The fast table is the most advanced batch,
-        // which is the rightmost one for right-walkers (digger_reverse), so sort.
+        }
+        // coordinate range [min_x, max_x] as the game's integer x.
         let (min_x, max_x) = match x_override {
             Some((lo, hi)) => (lo as f64, hi as f64),
             None => {
-                if !wc.contains(pos_tick) {
-                    continue; // 屏蔽: outside this variant's valid window
-                }
-                let a = (FAST.x_at(&wc.col, pos_tick) as f64 + wc.off).trunc();
-                let b = (SLOW.x_at(&wc.col, pos_tick) as f64 + wc.off).trunc();
-                (a.min(b), a.max(b))
+                // 屏蔽: outside this variant's valid ticks
+                let Some((a, b)) = positions::x_at(v, wave, ice, pos_tick) else {
+                    continue;
+                };
+                ((a as f32).trunc() as f64, (b as f32).trunc() as f64)
             }
         };
 

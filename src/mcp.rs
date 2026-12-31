@@ -95,6 +95,9 @@ struct CoordParams {
     /// dolphin_swim, balloon_ground, pogo_walk（可用键随场地/工具而异）。
     #[serde(default)]
     zombies: Option<String>,
+    /// 冰生效时机列表，逗号分隔，如 "1,1200"（本波时钟；0 不影响本波僵尸；不能与 x 同用，>= 0 且递增）。省略为无冰。
+    #[serde(default)]
+    ice: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -120,6 +123,9 @@ struct TimeParams {
     /// dolphin_swim, balloon_ground, pogo_walk（可用键随场地/工具而异）。
     #[serde(default)]
     zombies: Option<String>,
+    /// 冰生效时机列表，逗号分隔，如 "1,1200"（本波时钟；0 不影响本波僵尸，>= 0 且递增）。省略为无冰。
+    #[serde(default)]
+    ice: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -132,6 +138,9 @@ struct ExtremeParams {
     /// 僵尸类型："garg"（默认）、"ladder" 或 "jack"。
     #[serde(default)]
     r#type: Option<String>,
+    /// 冰生效时机列表，逗号分隔，如 "1,1200"（每段各自的时钟，>= 0 且递增）。省略为无冰。
+    #[serde(default)]
+    ice: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -141,7 +150,7 @@ struct IppParams {
     /// 加速波波长，单位厘秒（>= 0）。省略则跳过炸虚落点计算。
     #[serde(default)]
     wave_len: Option<i32>,
-    /// 用冰时机 (cs)。默认 1。
+    /// 用冰时机 (cs，新波时钟)。默认 1；<= 0 表示不用冰。
     #[serde(default)]
     ice: Option<i32>,
 }
@@ -212,6 +221,10 @@ impl PucServer {
             Ok(v) => v,
             Err(e) => return bad_args(e),
         };
+        let ice = match p.ice.as_deref().map(calc::parse_ice).transpose() {
+            Ok(v) => v.unwrap_or_default(),
+            Err(e) => return bad_args(e),
+        };
         let zombies = p.zombies.clone();
         finish(crate::capture(|| {
             calc::coord::run(
@@ -222,6 +235,7 @@ impl PucServer {
                 p.roof_tail,
                 x_override,
                 zombies.as_deref(),
+                &ice,
             )
         }))
     }
@@ -243,6 +257,10 @@ impl PucServer {
             Ok(v) => v,
             Err(e) => return bad_args(e),
         };
+        let ice = match p.ice.as_deref().map(calc::parse_ice).transpose() {
+            Ok(v) => v.unwrap_or_default(),
+            Err(e) => return bad_args(e),
+        };
         let zombies = p.zombies.clone();
         finish(crate::capture(|| {
             calc::time::run(
@@ -253,6 +271,7 @@ impl PucServer {
                 wave,
                 p.roof_tail,
                 zombies.as_deref(),
+                &ice,
             )
         }))
     }
@@ -278,7 +297,11 @@ impl PucServer {
             Ok(v) => v,
             Err(e) => return bad_args(e),
         };
-        finish(crate::capture(|| calc::extreme::run(speed, ty, &p.walk)))
+        let ice = match p.ice.as_deref().map(calc::parse_ice).transpose() {
+            Ok(v) => v.unwrap_or_default(),
+            Err(e) => return bad_args(e),
+        };
+        finish(crate::capture(|| calc::extreme::run(speed, ty, &p.walk, &ice)))
     }
 
     #[tool(

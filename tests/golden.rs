@@ -1,5 +1,6 @@
-//! Golden-value tests for the migrated calculators, asserting the CLI reproduces the
-//! exact cell values from 万能表_260314.xlsm.
+//! Golden-value tests for the migrated calculators. Values come from 万能表_260314.xlsm where the
+//! position model agrees with it; positions are computed (zmc / phase chains), so a few cells
+//! differ from the workbook's tables by a pixel or a tick (noted per test).
 
 use std::process::Command;
 
@@ -98,7 +99,7 @@ fn extreme_slow_matches_sheet() {
 #[test]
 fn extreme_fast_matches_sheet() {
     let o = run(&["extreme", "445"]);
-    assert!(o.contains("coord=760.755"), "{o}");
+    assert!(o.contains("coord=760.7549"), "{o}");
     assert!(o.contains("just_safe=7.925"), "{o}");
 }
 
@@ -119,8 +120,8 @@ fn coord_back_matches_sheet() {
     assert!(o.contains("8.5375~10"), "{o}");
     assert!(o.contains("8.4375~10"), "{o}");
     assert!(o.contains("8.45~10"), "{o}");
-    // gargantuar 718~775, 8.2125 / 8.125
-    assert!(o.contains("718~775"), "{o}");
+    // gargantuar 719~775 (workbook 718: its table is 0.06 px ahead), 8.2125 / 8.125
+    assert!(o.contains("719~775"), "{o}");
     assert!(o.contains("8.2125~10"), "{o}");
     // pogo 收上行 6.3375, 收本行 5.5
     assert!(o.contains("6.3375~7.525"), "{o}");
@@ -164,8 +165,8 @@ fn coord_back_doom_matches() {
     assert!(o.contains("kind=doom"), "{o}");
     // header carries the wide doom relations
     assert!(o.contains("收上3行") && o.contains("收下3行"), "{o}");
-    // gargantuar 718~775, 收本行 6.35~10, 收上1行 6.4~10, 收下3行 6.95~10
-    assert!(o.contains("718~775"), "{o}");
+    // gargantuar 719~775 (workbook 718), 收本行 6.35~10, 收上1行 6.4~10, 收下3行 6.95~10
+    assert!(o.contains("719~775"), "{o}");
     assert!(o.contains("6.35~10"), "{o}");
     assert!(o.contains("6.4~10"), "{o}");
     assert!(o.contains("6.95~10"), "{o}");
@@ -228,14 +229,22 @@ fn flag_wave_offset_follows_spawn_rules() {
 }
 
 #[test]
-fn digger_hands_off_to_digger_reverse() {
-    // The underground digger row ends the tick before digger_reverse starts (1358).
+fn digger_rows_follow_phases() {
+    // digger (digging, drilling up) lasts until the slowest digger is dizzy (1357);
+    // digger_reverse (dizzy, walking back) starts when the fastest one is (1264).
     let o = run(&["time", "de", "cob", "2", "4", "--zombies", "digger"]);
     let row = o.lines().find(|l| l.contains("digger")).unwrap();
     assert!(row.contains("667~970"), "{row}");
-    let o = run(&["coord", "1357", "--zombies", "digger,digger_reverse"]);
+    let o = run(&["coord", "1263", "--zombies", "digger,digger_reverse"]);
     assert!(
         o.contains("  digger ") && !o.contains("digger_reverse"),
+        "{o}"
+    );
+    let o = run(&["coord", "1356", "--zombies", "digger,digger_reverse"]);
+    assert!(o.contains("  digger ") && o.contains("digger_reverse"), "{o}");
+    let o = run(&["coord", "1357", "--zombies", "digger,digger_reverse"]);
+    assert!(
+        !o.contains("  digger ") && o.contains("digger_reverse"),
         "{o}"
     );
     let o = run(&["coord", "3000", "--zombies", "digger,digger_reverse"]);
@@ -256,8 +265,8 @@ fn digger_reverse_window_depends_on_column() {
             .to_owned()
     };
     let (c4, c8) = (cells("4"), cells("8"));
-    assert!(c4.contains("3657~8130"), "{c4}");
-    assert!(c8.contains("9243~13624"), "{c8}");
+    assert!(c4.contains("3651~8136"), "{c4}");
+    assert!(c8.contains("9231~13630"), "{c8}");
 }
 
 #[test]
@@ -325,9 +334,10 @@ fn time_back_matches_sheet() {
         "--zombies",
         "regular,gargantuar",
     ]);
-    // regular lane1=486~1380 lane2=486~1449; gargantuar lane1=225~1899 lane2=225~1918
-    assert!(o.contains("486~1380"), "{o}");
-    assert!(o.contains("486~1449"), "{o}");
+    // regular lane1=485~1380 lane2=485~1453 (workbook 486~1380 / 486~1449: its regular column
+    // merged land and pool lanes); gargantuar lane1=225~1899 lane2=225~1918
+    assert!(o.contains("485~1380"), "{o}");
+    assert!(o.contains("485~1453"), "{o}");
     assert!(o.contains("225~1899"), "{o}");
     assert!(o.contains("225~1918"), "{o}");
 }

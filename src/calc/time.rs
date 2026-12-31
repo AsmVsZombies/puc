@@ -2,9 +2,10 @@
 //! placement (scene, kind, row, col), report for each hittable row the explosion-time window
 //! during which the cob collects each zombie variant in that row.
 
-use super::{jump_offsets, median, wave_lookup, ExplodeKind, SceneArg, Wave, WaveCol};
+use super::{jump_offsets, median, ExplodeKind, SceneArg, Wave};
 use crate::game::Ticks;
-use crate::tables::{self, FAST, SLOW};
+use crate::positions::{self, Track};
+use crate::variants;
 
 struct Explosion {
     x: f64,
@@ -96,22 +97,17 @@ fn roof_cob_xy(col: f64, row: i32, tail: i32) -> (f64, f64) {
     (c.x as f64, c.y as f64)
 }
 
-/// Effect ticks (position tick + `delay`) whose position tick is in `wc`'s valid range and has
-/// the whole batch (fast and slow realizations) at integer x in `[lo, hi]` after the wave offset.
-/// The game tests `(int)x`, truncation toward zero, so x in (-1, 0) counts as 0.
-/// Checked per tick because positions are not monotone for every variant (digger_reverse walks
-/// right, newspaper sways).
-fn window(wc: &WaveCol, lo: i32, hi: i32, delay: i32) -> Ticks {
-    let fast = FAST.raw(&wc.col);
-    let slow = SLOW.raw(&wc.col);
-    let flags: Vec<bool> = (wc.min_cs..=wc.max_cs)
-        .map(|t| {
-            let f = (fast[t as usize] as f64 + wc.off) as i32;
-            let s = (slow[t as usize] as f64 + wc.off) as i32;
-            lo <= f.min(s) && f.max(s) <= hi
-        })
+/// Effect ticks (position tick + `delay`) at which the variant applies and the whole batch is
+/// at integer x in `[lo, hi]`. The game tests `(int)x`, truncation toward zero, so x in
+/// (-1, 0) counts as 0. Checked per tick because positions are not monotone for every variant
+/// (digger_reverse walks right, newspaper sways).
+fn window(tr: &Track, lo: i32, hi: i32, delay: i32) -> Ticks {
+    let flags: Vec<bool> = tr
+        .ticks()
+        .iter()
+        .map(|e| e.is_some_and(|(a, b)| lo <= a as f32 as i32 && b as f32 as i32 <= hi))
         .collect();
-    Ticks::from_flags(wc.min_cs + delay, &flags, false)
+    Ticks::from_flags(delay, &flags, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,12 +119,13 @@ pub fn run(
     wave: Wave,
     roof_tail: Option<i32>,
     zombies: Option<&str>,
+    ice: &[i32],
 ) -> Result<(), String> {
     if !col.is_finite() {
         return Err(t!("time_bad_col").to_string());
     }
     let ex = explosion(scene, kind, row, col, roof_tail)?;
-    let selected = tables::select(zombies)?;
+    let selected = variants::select(zombies)?;
 
     let wave_name = match wave {
         Wave::Normal => "normal",
@@ -160,14 +157,14 @@ pub fn run(
     outln!();
 
     for v in selected {
-        let Some(wc) = wave_lookup(v, wave) else {
+        if !positions::exists(v, wave) {
             continue;
-        };
+        }
         let dmg_lo = v.dmg_range.0 as f64;
         let dmg_hi = v.dmg_range.1 as f64;
 
-        let mut cells: Vec<String> = Vec::new();
-        let mut any = false;
+        // Per lane: the integer x bounds that keep the whole batch inside the explosion.
+        let mut bounds: Vec<Option<(i32, i32)>> = Vec::new();
         for &lane in &ex.hit_rows {
             let zombie_y = ex.start_y + (lane as f64 - 1.0) * ex.spacing + balloon_shift(v.key);
 
@@ -181,7 +178,7 @@ pub fn run(
                 ydist_max = ydist_max.max(ydist);
             }
             if ydist_max > ex.radius {
-                cells.push("—".to_string());
+                bounds.push(None);
                 continue;
             }
             let reach = (ex.radius * ex.radius - ydist_max * ydist_max)
@@ -190,14 +187,30 @@ pub fn run(
 
             let coord_min_raw = ex.x - reach - v.def_x.1 as f64; // C32 (B8 - reach - defx_r)
             if coord_min_raw < dmg_lo {
-                cells.push("—".to_string());
+                bounds.push(None);
                 continue;
             }
             let coord_min = median(dmg_lo, dmg_hi, coord_min_raw.max(dmg_lo)); // already >= dmg_lo
             let coord_max = (ex.x + reach - v.def_x.0 as f64).min(dmg_hi); // C38
 
             // Both bounds are integers: the center, the truncated reach and the box offsets are.
-            let ticks = window(&wc, coord_min as i32, coord_max as i32, kind.effect_delay());
+            bounds.push(Some((coord_min as i32, coord_max as i32)));
+        }
+        let (Some(lo), Some(hi)) = (
+            bounds.iter().flatten().map(|b| b.0).min(),
+            bounds.iter().flatten().map(|b| b.1).max(),
+        ) else {
+            continue;
+        };
+        let tr = positions::track(v, wave, ice, Some((lo, hi)));
+        let mut cells: Vec<String> = Vec::new();
+        let mut any = false;
+        for b in &bounds {
+            let Some((lo, hi)) = *b else {
+                cells.push("—".to_string());
+                continue;
+            };
+            let ticks = window(&tr, lo, hi, kind.effect_delay());
             if ticks.is_empty() {
                 cells.push("—".to_string());
             } else {

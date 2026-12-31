@@ -1,14 +1,16 @@
 //! `puc extreme` — 慢速 / 快速计算器 (extreme slow / fast).
 //!
 //! Given the walk-time(s) (cs) of stacked zombies of one `--type` (garg / ladder / jack) in a
-//! lane, sum their advance distances to get the extreme coordinate. Each segment advances from
-//! its type's spawn x `R = x_at(type, 0)`, so `coord = R − Σ(R − x_at(type, tᵢ))`; multiple walk
-//! times = same-lane stacked segments. `--slow` uses the least-advanced table and (for garg)
-//! reports 收两行 / 后院收三行 / 前院收三行; `--fast` the most-advanced table and (for garg) the
-//! 正好不伤 (just-not-hitting) column. ladder / jack report the coordinate only.
+//! lane, sum their advance distances to get the extreme coordinate: `coord = R − Σ dᵢ` with `R`
+//! the type's spawn x and `dᵢ` the distance walked in `tᵢ`; multiple walk times = same-lane
+//! stacked segments. `--slow` uses the least-advanced realization (right spawn, shortest walk)
+//! and (for garg) reports 收两行 / 后院收三行 / 前院收三行; `--fast` the most-advanced one and
+//! (for garg) the 正好不伤 (just-not-hitting) column. ladder / jack report the coordinate only.
+//! `ice` ticks apply to every segment on its own clock.
 
 use super::fmt_col;
-use crate::tables::{FAST, SLOW};
+use crate::positions;
+use crate::zmc::{self, ZombieType};
 use clap::ValueEnum;
 
 /// Slowest (least-advanced) vs fastest (most-advanced) realization.
@@ -27,12 +29,11 @@ pub enum ExtremeType {
 }
 
 impl ExtremeType {
-    /// Position column in FAST/SLOW.
-    fn col(self) -> &'static str {
+    fn zombie(self) -> ZombieType {
         match self {
-            ExtremeType::Garg => "gargantuar",
-            ExtremeType::Ladder => "ladder",
-            ExtremeType::Jack => "jack",
+            ExtremeType::Garg => ZombieType::Gargantuar,
+            ExtremeType::Ladder => ZombieType::Ladder,
+            ExtremeType::Jack => ZombieType::JackInTheBox,
         }
     }
 
@@ -45,22 +46,31 @@ impl ExtremeType {
     }
 }
 
-pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32]) -> Result<(), String> {
+pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32], ice: &[i32]) -> Result<(), String> {
     if walk.is_empty() {
         return Err(t!("extreme_need_walk").to_string());
     }
     if walk.iter().any(|&t| t < 0) {
         return Err(t!("calc_bad_time").to_string());
     }
-    let (table, speed_name) = match speed {
-        Speed::Slow => (&*SLOW, "slow"),
-        Speed::Fast => (&*FAST, "fast"),
+    let spawn = zmc::zombie_data(ty.zombie()).spawn;
+    let (r, speed_name) = match speed {
+        Speed::Slow => (spawn.1 as f64, "slow"),
+        Speed::Fast => (spawn.0 as f64, "fast"),
     };
-    let col = ty.col();
-    // Each segment advances from its type's spawn x R = x_at(type, 0); stacking sums advances.
-    let r = table.x_at(col, 0) as f64;
-    let total: f64 = walk.iter().map(|&t| r - table.x_at(col, t) as f64).sum();
-    let coord = r - total;
+    let total: f64 = walk
+        .iter()
+        .map(|&t| {
+            let (lo, hi) = positions::walked(ty.zombie(), ice, t);
+            if speed == Speed::Slow {
+                lo
+            } else {
+                hi
+            }
+        })
+        .sum();
+    // The game's f32 x.
+    let coord = (r - total) as f32 as f64;
 
     let mut line = format!(
         "extreme {} type={} walk={} coord={}",
@@ -72,6 +82,10 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32]) -> Result<(), String> {
             .join(","),
         fmt_col(coord),
     );
+    if !ice.is_empty() {
+        let s: Vec<String> = ice.iter().map(|t| t.to_string()).collect();
+        line.push_str(&format!(" ice={}", s.join(",")));
+    }
     // Safe landing columns are garg-specific defense geometry; ladder/jack get coordinate only.
     if ty == ExtremeType::Garg {
         let c = coord.trunc();

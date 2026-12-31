@@ -188,6 +188,9 @@ coord_bad_roof_tail:
 coord_bad_doom_time:
   en: "doom time is its effect tick (plant phase) and should be >= 1"
   zh: "核武时机为生效时刻（种植阶段），应≥1"
+coord_ice_with_x:
+  en: "--ice cannot be combined with --x (the x range is given)"
+  zh: "--ice 不能与 --x 同时使用（x 范围已给定）"
 coord_hdr_zombie:
   en: "zombie"
   zh: "僵尸"
@@ -240,6 +243,9 @@ time_hdr_row:
 ipp_wave_len_nonnegative:
   en: "wave length should be >= 0"
   zh: "加速波波长应≥0"
+ipp_gone:
+  en: "no %{zombie} position at this transition (it has left the board)"
+  zh: "该过渡时机已无%{zombie}位置（已离场）"
 ipp_back:
   en: "back"
   zh: "后院"
@@ -272,6 +278,9 @@ extreme_need_walk:
 calc_bad_time:
   en: "time should be >= 0"
   zh: "时间应≥0"
+calc_bad_ice:
+  en: "bad ice ticks: %{ice} (comma-separated integers >= 0, increasing)"
+  zh: "用冰时机无效：%{ice}（逗号分隔、≥0、递增的整数）"
 calc_unknown_zombies:
   en: "unknown zombie key(s): %{keys}; valid keys: %{valid}"
   zh: "未知僵尸键：%{keys}；有效键：%{valid}"

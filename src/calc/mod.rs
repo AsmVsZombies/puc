@@ -1,5 +1,5 @@
 //! Calculators ported from 万能表 (universal table): coord, time, extreme, ipp.
-//! Each sheet is lookups over the `tables` position data plus geometry; we reproduce the
+//! Each sheet is lookups over the `positions` model plus geometry; we reproduce the
 //! cell arithmetic directly. Functions print an aligned table to stdout and return
 //! `Result<(), String>` (the `Err` message is printed as `error: ...` by `main`).
 
@@ -8,7 +8,6 @@ pub mod extreme;
 pub mod ipp;
 pub mod time;
 
-use crate::tables::{FlagMode, Variant, FAST, SLOW};
 use clap::ValueEnum;
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -62,46 +61,19 @@ pub enum SceneArg {
     Re,
 }
 
-/// A variant's position data on one wave.
-pub struct WaveCol {
-    /// Column in FAST/SLOW.
-    pub col: String,
-    /// x offset added to the column's values.
-    pub off: f64,
-    /// Valid cs range, already clipped to the shorter of the FAST/SLOW columns.
-    pub min_cs: i32,
-    pub max_cs: i32,
-}
-
-impl WaveCol {
-    pub fn contains(&self, t: i32) -> bool {
-        (self.min_cs..=self.max_cs).contains(&t)
-    }
-}
-
-/// Effective position column, x offset and valid cs range for a variant on `wave`.
-/// Returns None if the variant does not exist on that wave.
-pub fn wave_lookup(v: &Variant, wave: Wave) -> Option<WaveCol> {
-    // Availability is driven solely by the per-wave min cs; the flag-only rows
-    // (flag / duck_flag) carry no normal min cs and are filtered out here.
-    let (col, off, min_cs, max_cs) = match wave {
-        Wave::Normal => (v.pos_col.clone(), 0.0, v.min_cs_normal?, v.max_cs_normal),
-        Wave::Flag => {
-            let (col, off) = match v.flag {
-                FlagMode::Offset(o) => (v.pos_col.clone(), o as f64),
-                FlagMode::Column(c) => (c.to_string(), 0.0),
-                FlagMode::FlagOnly => (v.pos_col.clone(), 0.0),
-            };
-            (col, off, v.min_cs_flag?, v.max_cs_flag)
+/// Parse `--ice` ("t1,t2,..."): AvZ effect ticks on the zombie's own wave clock, >= 0 and
+/// increasing. Shared by the CLI and the MCP server.
+pub fn parse_ice(s: &str) -> Result<Vec<i32>, String> {
+    let bad = || t!("calc_bad_ice", ice = s).to_string();
+    let mut v: Vec<i32> = Vec::new();
+    for p in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let t: i32 = p.parse().map_err(|_| bad())?;
+        if t < 0 || v.last().is_some_and(|&l| t <= l) {
+            return Err(bad());
         }
-    };
-    let last = FAST.last_cs(&col).min(SLOW.last_cs(&col));
-    Some(WaveCol {
-        max_cs: max_cs.map_or(last, |m| m.min(last)),
-        col,
-        off,
-        min_cs,
-    })
+        v.push(t);
+    }
+    Ok(v)
 }
 
 /// Parse a `--x` / `x` override string ("x" or "min,max") into an inclusive (min, max) range.

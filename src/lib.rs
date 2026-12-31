@@ -22,7 +22,7 @@ pub mod parser;
 pub mod positions;
 mod printer;
 pub mod seml;
-pub mod tables;
+pub mod variants;
 pub mod zmc;
 
 pub use output::capture;

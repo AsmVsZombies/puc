@@ -64,6 +64,9 @@ enum Command {
         /// 筛选指定僵尸键，逗号分隔
         #[arg(long)]
         zombies: Option<String>,
+        /// 冰生效时机，逗号分隔（本波时钟，≥0 且递增；0 不影响本波僵尸）。不能与 --x 同用
+        #[arg(long)]
+        ice: Option<String>,
     },
     /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的爆炸生效时机窗口（核武为生效时刻）。
     Time {
@@ -81,6 +84,9 @@ enum Command {
         roof_tail: Option<i32>,
         #[arg(long)]
         zombies: Option<String>,
+        /// 冰生效时机，逗号分隔（本波时钟，≥0 且递增；0 不影响本波僵尸）
+        #[arg(long)]
+        ice: Option<String>,
     },
     /// 慢速/快速计算器：给定僵尸类型和多段行走时间，计算极限坐标
     Extreme {
@@ -95,6 +101,9 @@ enum Command {
         r#type: calc::extreme::ExtremeType,
         /// 行走时间 (cs)；多个值表示多段行走时间
         walk: Vec<i32>,
+        /// 冰生效时机，逗号分隔（每段各自的时钟，≥0 且递增）
+        #[arg(long)]
+        ice: Option<String>,
     },
     /// seml: 解析 seml 文件并运行对应模拟器, 输出整洁表格 (reuse 为用炮复用计算)
     #[command(allow_missing_positional = true)]
@@ -126,7 +135,7 @@ enum Command {
         /// 加速波波长 (cs)。省略则跳过炸虚落点计算。
         #[arg(long)]
         wave_len: Option<i32>,
-        /// 用冰时机 (cs)
+        /// 用冰时机 (cs，新波时钟)；≤0 表示不用冰
         #[arg(long, default_value_t = 1)]
         ice: i32,
     },
@@ -153,8 +162,10 @@ fn run_calc(command: Command) -> Result<(), String> {
             roof_tail,
             x,
             zombies,
+            ice,
         } => {
             let x_override = x.as_deref().map(calc::parse_x_override).transpose()?;
+            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
             calc::coord::run(
                 time,
                 wave,
@@ -163,6 +174,7 @@ fn run_calc(command: Command) -> Result<(), String> {
                 roof_tail,
                 x_override,
                 zombies.as_deref(),
+                &ice,
             )
         }
         Command::Time {
@@ -173,16 +185,25 @@ fn run_calc(command: Command) -> Result<(), String> {
             wave,
             roof_tail,
             zombies,
-        } => calc::time::run(scene, kind, row, col, wave, roof_tail, zombies.as_deref()),
-        Command::Extreme {
-            slow, r#type, walk, ..
+            ice,
         } => {
+            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
+            calc::time::run(scene, kind, row, col, wave, roof_tail, zombies.as_deref(), &ice)
+        }
+        Command::Extreme {
+            slow,
+            r#type,
+            walk,
+            ice,
+            ..
+        } => {
+            let ice = ice.as_deref().map(calc::parse_ice).transpose()?.unwrap_or_default();
             let speed = if slow {
                 calc::extreme::Speed::Slow
             } else {
                 calc::extreme::Speed::Fast
             };
-            calc::extreme::run(speed, r#type, &walk)
+            calc::extreme::run(speed, r#type, &walk, &ice)
         }
         Command::Ipp {
             transition,

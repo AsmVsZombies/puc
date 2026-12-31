@@ -4,13 +4,13 @@
 //! zomboni (冰车) and the digger (矿工) together — for back/front yard (收两行/收三行) and roof
 //! per cob column.
 //!
-//! When the accelerated-wave length (`wave_len`) is supplied, also compute the garg
-//! coordinate at the ice-adjusted effective time and the cob column for that "virtual"
-//! position (炸虚落点); this uses card equivalence (卡等效: 1 ice = perfect-prejudge ice)
-//! with the ice timing (default 1). Omitting `wave_len` skips the 炸虚落点 calculation.
+//! When the accelerated-wave length (`wave_len`) is supplied, also compute the fastest garg's
+//! x at the transition (it spawned `wave_len` earlier and is iced at `ice` of the new wave)
+//! and the cob column for that "virtual" position (炸虚落点). Omitting `wave_len` skips the
+//! 炸虚落点 calculation. `ice <= 0` means no ice.
 
-use super::fmt_col;
-use crate::tables::{FAST, SLOW};
+use super::{fmt_col, Wave};
+use crate::{positions, variants};
 
 // back/front collect offsets: (zomboni_lo_off, zomboni_hi_off, miner_lo_off, miner_hi_off)
 const BACK2: (i32, i32, i32, i32) = (107, 274, 57, 199);
@@ -53,38 +53,32 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         return Err(t!("calc_bad_time").to_string());
     }
 
+    let new_wave_ice: Vec<i32> = if ice > 0 { vec![ice] } else { vec![] };
     // 炸虚落点 depends on the accelerated-wave length; skip it when wave_len is absent.
-    // Times use card equivalence (1 ice = perfect-prejudge ice).
     let virtual_landing = match wave_len {
         Some(wave_len) => {
             if wave_len < 0 {
                 return Err(t!("ipp_wave_len_nonnegative").to_string());
             }
-            const EQUIV_V: i32 = 1;
-            // Effective natural-speed garg time, accounting for freeze (399cs) + slow (counts half).
-            let r3 = wave_len + ice - EQUIV_V; // ice moment
-            let r4 = wave_len + transition; // transition moment
-            let r5 = r4 - r3; // time after ice
-            let r6 = (r5 - 399).max(0); // time after thaw
-            let r7 = r6.min(1600); // slowed portion
-            let r8 = r6 - r7; // normal-speed portion
-            let r9 = if ice - EQUIV_V >= 0 {
-                r3 as f64 + r7 as f64 / 2.0 + r8 as f64
-            } else {
-                r4 as f64
-            };
-            let garg_x = FAST.x_at("gargantuar", r9.trunc() as i32);
+            // On the garg's clock the ice is at wave_len + ice and the transition at
+            // wave_len + transition.
+            let garg_ice: Vec<i32> = new_wave_ice.iter().map(|&i| wave_len + i).collect();
+            let garg_x = positions::garg_x(&garg_ice, wave_len + transition).0;
             let virtual_cob = (garg_x.floor() as f64 - 126.0) / 80.0;
             Some((wave_len, garg_x, virtual_cob))
         }
         None => None,
     };
 
-    // ice-car / miner positions at the raw transition time (both move at natural speed here).
-    let car_fast = FAST.x_at("zomboni", transition);
-    let car_slow = SLOW.x_at("zomboni", transition);
-    let miner_fast = FAST.x_at("digger", transition);
-    let miner_slow = SLOW.x_at("digger", transition);
+    // Zomboni and digger of the new wave at the transition (both ignore ice while digging/driving).
+    let at = |key: &str| -> Result<(f32, f32), String> {
+        let v = variants::select(Some(key))?[0];
+        let (a, b) = positions::x_motion(v, Wave::Normal, &new_wave_ice, transition)
+            .ok_or_else(|| t!("ipp_gone", zombie = key).to_string())?;
+        Ok((a as f32, b as f32))
+    };
+    let (car_fast, car_slow) = at("zomboni")?;
+    let (miner_fast, miner_slow) = at("digger")?;
 
     match virtual_landing {
         Some((wave_len, garg_x, virtual_cob)) => outln!(
