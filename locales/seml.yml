@@ -46,9 +46,15 @@ seml_supported_scenes:
 seml_protect_value_empty:
   en: "protect value must not be empty"
   zh: "protect 的值不可为空"
-seml_need_protect_row_col:
-  en: "please provide the row and column to protect"
-  zh: "请提供要保护的行与列"
+seml_invalid_protect_token:
+  en: "a protect position is two digits (row, column), with a trailing ' for a normal plant"
+  zh: "保护位置为两位数字（行、列），普通植物在末尾加 '"
+seml_protect_required:
+  en: "%{kind} needs at least one protect position"
+  zh: "%{kind} 测试至少需要一个保护位置（protect:）"
+seml_scene_required:
+  en: "%{kind} needs a scene: header (DE/NE/PE/FE/RE/ME)"
+  zh: "%{kind} 测试需要填写 scene:（DE/NE/PE/FE/RE/ME）"
 seml_protect_row_range:
   en: "protect row should be an integer in 1~%{max}"
   zh: "保护行应为 1~%{max} 内的整数"

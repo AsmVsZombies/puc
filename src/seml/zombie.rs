@@ -91,10 +91,11 @@ pub const EN_ABBR: &[(&str, i32)] = &[
     ("giga", GIGA_GARGANTUAR),
 ];
 
+// Types `require:`/`ban:` may name. Newspaper is left out: the emulator can force it
+// into a roster regardless of the ban list (seml/refresh/spawn.h).
 pub const ACCEPTABLE: &[i32] = &[
     POLE_VAULTING,
     BUCKETHEAD,
-    NEWSPAPER,
     SCREENDOOR,
     FOOTBALL,
     DANCING,

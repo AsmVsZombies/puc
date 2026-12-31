@@ -155,14 +155,22 @@ pub fn run_text(
         _ => parser::parse(text, strict, parser::WaveNumbering::Contiguous)?,
     };
 
+    let Some(original_scene) = parsed.config.setting.original_scene.as_deref() else {
+        return Err(t!("seml_scene_required", kind = kind.as_str()).to_string());
+    };
+    if matches!(kind, SemlType::Smash | SemlType::Explode)
+        && parsed
+            .config
+            .setting
+            .protect
+            .as_ref()
+            .is_none_or(|p| p.is_empty())
+    {
+        return Err(t!("seml_protect_required", kind = kind.as_str()).to_string());
+    }
+
     let scenario = serde_json::to_string(&parsed.config)
         .map_err(|err| t!("seml_serialize_failed", err = err).to_string())?;
-    let original_scene = parsed
-        .config
-        .setting
-        .original_scene
-        .as_deref()
-        .unwrap_or("PE");
     let params_json = build_params(kind, &parsed.params, original_scene, threads).to_string();
 
     let result = pvz_emulator_sys::run(kind.as_str(), &scenario, &params_json)?;
@@ -282,4 +290,23 @@ fn build_params(kind: SemlType, p: &Params, original_scene: &str, threads: Optio
         SemlType::Reuse => {}
     }
     Value::Object(obj)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulations_need_scene_and_smash_explode_need_protect() {
+        rust_i18n::set_locale("zh");
+        let run = |kind, text| run_text(Some(kind), text, true, false, None, None);
+        let err = run(SemlType::Pos, "types:红\nw 601\n").unwrap_err();
+        assert!(err.contains("scene:"), "{err}");
+        for kind in [SemlType::Smash, SemlType::Explode] {
+            let err = run(kind, "scene:PE\nw 601\n").unwrap_err();
+            assert!(err.contains("protect:"), "{err}");
+        }
+        // reuse is a timing calculation and does not read the scene
+        run(SemlType::Reuse, "ncobs:2\nw 601\nP 300 2 9\n").unwrap();
+    }
 }

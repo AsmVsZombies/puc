@@ -330,7 +330,12 @@ pub fn smash(v: &Value, scene: &str, p: &Params) -> String {
     let summary = arr(v, "summary");
     let table = arr(v, "table");
 
-    let protect_count = protect.len();
+    // Gigas spawn uniformly over the distinct protected rows.
+    let protect_count = protect
+        .iter()
+        .map(|pp| i(pp, "row"))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     // is_backyard(scene_type) == pool || fog; the seml scene mapper sends both
     // PE and FE to the "FE" bucket, so backyard <=> mapped scene "FE".
     let total_garg_rows = if scene == "FE" { 4 } else { 5 };

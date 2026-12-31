@@ -391,9 +391,10 @@ fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
             }
         }
     }
+    // Without `scene:` the mapped scene stays FE for parsing, but `original_scene`
+    // stays None so the simulator entry point can reject the file.
     if !set {
         config.setting.scene = "FE".to_string();
-        config.setting.original_scene = Some("FE".to_string());
     }
     Ok(())
 }
@@ -417,8 +418,8 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
         let is_normal = pos_token.ends_with('\'');
         let chopped = chop_suffix(pos_token, "'");
         let chars: Vec<char> = chopped.chars().collect();
-        if chars.len() < 2 {
-            return Err(e(line_num, &t!("seml_need_protect_row_col"), line));
+        if chars.len() != 2 || !chars.iter().all(|c| c.is_ascii_digit()) {
+            return Err(e(line_num, &t!("seml_invalid_protect_token"), pos_token));
         }
         let row = parse_natural(&chars[0].to_string());
         let col = parse_natural(&chars[1].to_string());
@@ -1690,5 +1691,29 @@ C_POS 446 1256 9 choose:3 waves:1,5
             "got: {err}"
         );
         assert!(err.contains("坐标"), "should list supported names: {err}");
+    }
+
+    #[test]
+    fn protect_token_must_be_two_digits() {
+        rust_i18n::set_locale("zh");
+        for p in ["18abc", "18’", "1"] {
+            let text = format!("scene:PE\nprotect:{p}\nw 601\n");
+            let err = parse(&text, false, WaveNumbering::Contiguous)
+                .map(|_| ())
+                .unwrap_err();
+            assert!(err.contains("保护位置为两位数字"), "{p}: {err}");
+        }
+    }
+
+    #[test]
+    fn newspaper_cannot_be_required_or_banned() {
+        rust_i18n::set_locale("zh");
+        for h in ["ban:报", "require:报"] {
+            let text = format!("scene:PE\n{h}\nw 601\n");
+            let err = parse(&text, false, WaveNumbering::Permissive)
+                .map(|_| ())
+                .unwrap_err();
+            assert!(err.contains("无法指定此僵尸类型"), "{h}: {err}");
+        }
     }
 }
