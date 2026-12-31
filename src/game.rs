@@ -908,7 +908,7 @@ pub fn min_max_garg_x(
         cob_time,
     }: &IceAndCobTimes,
 ) -> Result<(f32, f32), String> {
-    let (min_x, max_x) = crate::zmc::min_max_garg_x_from_zmc(ice_times, *cob_time);
+    let (min_x, max_x) = crate::positions::garg_x(ice_times, *cob_time);
     Ok((min_x, max_x))
 }
 

@@ -19,6 +19,7 @@ mod imp_garg_tables;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod parser;
+pub mod positions;
 mod printer;
 pub mod seml;
 pub mod tables;

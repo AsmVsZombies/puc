@@ -1,25 +1,20 @@
-mod calculate_pos_distribution;
-pub mod common;
+mod common;
+mod engine;
 mod parse_data;
+#[cfg(test)]
+mod tests;
 
-pub use common::{ZombieData, ZombieType};
+pub use common::{MovementType, Num, ZombieData, ZombieType};
+pub use engine::IceRules;
 
-use num_traits::ToPrimitive;
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use engine::Problem;
+
+/// Displacement unit: 2^-14 px.
+pub const UNIT: i64 = 16384;
 
 /// Static metadata for a zombie type (spawn, defense box, calculator metadata).
 pub fn zombie_data(t: ZombieType) -> &'static common::ZombieData {
     &ZOMBIE_DB[&t]
-}
-
-fn ensure_rayon_pool_initialized() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let _ = rayon::ThreadPoolBuilder::new()
-            .stack_size(16 << 20)
-            .build_global();
-    });
 }
 
 lazy_static::lazy_static! {
@@ -27,63 +22,99 @@ lazy_static::lazy_static! {
         parse_data::get_zombie_db(include_bytes!("../../assets/data.csv"));
 }
 
-type GargXKey = (Vec<i32>, i32);
-
-// Process-wide so a long-running MCP server also reuses results across tool calls.
-static GARG_X_CACHE: LazyLock<Mutex<HashMap<GargXKey, (f32, f32)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-const GARG_X_CACHE_CAP: usize = 4096;
-
-pub fn min_max_garg_x_from_zmc(ice_times: &[i32], time: i32) -> (f32, f32) {
-    // Same normalization as calculate_pos_distribution's time plan (sorted, deduped, only
-    // ice in 1..=time), so equivalent inputs share one entry.
-    let mut ice: Vec<i32> = ice_times
-        .iter()
-        .copied()
-        .filter(|t| (1..=time).contains(t))
-        .collect();
-    ice.sort_unstable();
-    ice.dedup();
-    let key = (ice, time);
-    if let Some(&hit) = GARG_X_CACHE.lock().unwrap().get(&key) {
-        return hit;
-    }
-
-    ensure_rayon_pool_initialized();
-    let ice_times_i64: Vec<i64> = key.0.iter().map(|&x| i64::from(x)).collect();
-    let data = &ZOMBIE_DB[&ZombieType::Gargantuar];
-    let (dx_min, dx_max) =
-        calculate_pos_distribution::dx_extremes(data, &ice_times_i64, i64::from(time)).unwrap();
-    let x_min = common::Num::from_integer(data.spawn.0) - dx_max;
-    let x_max = common::Num::from_integer(data.spawn.1) - dx_min;
-    let result = (
-        x_min.to_f64().unwrap() as f32,
-        x_max.to_f64().unwrap() as f32,
-    );
-    let mut cache = GARG_X_CACHE.lock().unwrap();
-    if cache.len() >= GARG_X_CACHE_CAP {
-        cache.clear();
-    }
-    cache.insert(key, result);
-    result
+/// One walking stretch of the zmc model: one or two animations (a random one of them) or a
+/// constant speed, a speed range, ice rules and the starting animation phase.
+pub struct Walk {
+    problems: Vec<Problem>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use common::Num;
-
-    #[test]
-    fn far_left_and_long_walks() {
-        // x < 0 used to index a histogram out of bounds.
-        let (dx_min, dx_max) =
-            calculate_pos_distribution::dx_extremes(zombie_data(ZombieType::Ladder), &[], 2300)
-                .unwrap();
-        assert!(dx_max > Num::from_integer(780) && dx_min < dx_max);
-        // Walks over 1000 px used to be clamped by a 1000 px sentinel.
-        let (dx_min, _) =
-            calculate_pos_distribution::dx_extremes(zombie_data(ZombieType::Balloon), &[], 4000)
-                .unwrap();
-        assert_eq!(dx_min, Num::new(3768 * 4000, 16384));
+impl Walk {
+    /// Animated walk. `c0` is the phase multiplier of the first update: 2 for a zombie walking
+    /// from its spawn, 0 after the animation restarts.
+    pub fn animation(anims: &[&[Num]], speed: (Num, Num), rules: IceRules, c0: i64) -> Walk {
+        Walk {
+            problems: anims
+                .iter()
+                .map(|a| Problem::animation(a, speed, rules, c0))
+                .collect(),
+        }
     }
+
+    pub fn constant(speed: (Num, Num), rules: IceRules) -> Walk {
+        Walk {
+            problems: vec![Problem::constant(speed, rules)],
+        }
+    }
+
+    /// A type's land walk from its spawn; `None` for movement the model does not cover.
+    pub fn land(t: ZombieType) -> Option<Walk> {
+        let d = zombie_data(t);
+        let rules = IceRules {
+            freeze_immune: d.freeze_immune,
+            chill_immune: d.chill_immune,
+            water: false,
+        };
+        Some(match &d.movement_type {
+            MovementType::Constant => Walk::constant(d.speed, rules),
+            MovementType::Animation(a) | MovementType::Dancing(a) => {
+                Walk::animation(&[a], d.speed, rules, 2)
+            }
+            MovementType::Regular(a, b) => Walk::animation(&[a, b], d.speed, rules, 2),
+            MovementType::DanceCheat | MovementType::Zomboni => return None,
+        })
+    }
+
+    /// Walked-distance extremes `(min, max)` in 2^-14 px after `tick` updates. `ice`: AvZ ticks
+    /// relative to the walk (update 1 is its first move); ticks <= 0 happened before it started
+    /// (their slowdown carries over).
+    pub fn dx_at(&self, ice: &[i64], tick: i64) -> (i64, i64) {
+        let ice = normalize(ice, tick);
+        self.problems
+            .iter()
+            .map(|p| engine::extremes(p, &ice, tick))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .unwrap()
+    }
+
+    /// Walked-distance extremes for every tick `0..=t_end` (`lo`, `hi`).
+    pub fn dx_all(&self, ice: &[i64], t_end: i64) -> (Vec<i64>, Vec<i64>) {
+        let ice = normalize(ice, t_end);
+        let tr = self
+            .problems
+            .iter()
+            .map(|p| engine::extremes_all(p, &ice, t_end))
+            .reduce(|a, b| a.merge(b))
+            .unwrap();
+        (tr.lo, tr.hi)
+    }
+
+    /// Per-tick walked distance `0..=t_end` of one realization: the fastest (top speed,
+    /// shortest freezes) or the slowest (bottom speed, longest freezes); for two animations the
+    /// faster / slower of the two at each tick.
+    pub fn dx_path(&self, ice: &[i64], t_end: i64, fast: bool) -> Vec<i64> {
+        let ice = normalize(ice, t_end);
+        self.problems
+            .iter()
+            .map(|p| engine::path(p, &ice, t_end, fast))
+            .reduce(|a, b| {
+                a.iter()
+                    .zip(&b)
+                    .map(|(x, y)| if fast { *x.max(y) } else { *x.min(y) })
+                    .collect()
+            })
+            .unwrap()
+    }
+}
+
+// Sorted, deduped, at most `t_end`; of the ticks before the walk only those whose slowdown can
+// still matter.
+fn normalize(ice: &[i64], t_end: i64) -> Vec<i64> {
+    let mut v: Vec<i64> = ice
+        .iter()
+        .copied()
+        .filter(|&t| t > -2000 && t <= t_end)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
