@@ -43,12 +43,14 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 
 ```sh
 puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
-                 [--roof-tail 1-8] [--x 最小[,最大]] [--zombies ...]
+                 [--roof-tail 1-8] [--x 最小[,最大]] [--zombies ...] [--ice t1,t2,...]
 ```
 
 `--kind doom` 计算核武落点：命中范围上下各 3 行，输出 7 列（收上3行…收本行…收下3行）。核武时机为生效时刻（种植阶段生效，看到的是上一刻末的僵尸位置，与 `intercept` 的 `doom` 一致），须 ≥ 1；`time` 的核武窗口同理。
 
-旗帜波僵尸的出生 x 比普通波大 40；撑杆、冰车、投篮、巨人例外（与普通波相同），潜水、海豚、矿工使用各自的旗帜波位置表。
+旗帜波僵尸的出生 x 比普通波大 40；撑杆、冰车、投篮、巨人例外（与普通波相同）。
+
+`--ice` 为冰的 AvZ 生效时刻（本波时钟，≥0 且递增，可多次；不能与 `--x` 同用）。坐标由内置模型实时计算（不再查表），规则见 `puc docs conventions` 的「位置模型」。
 
 ### `puc time`: 时机计算器
 
@@ -56,6 +58,7 @@ puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
 
 ```sh
 puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8] [--zombies ...]
+         [--ice t1,t2,...]
 ```
 
 ### `puc extreme`: 快慢速计算器
@@ -63,15 +66,15 @@ puc time <de|pe|re> <cob|doom> <行> <列> [--wave normal|flag] [--roof-tail 1-8
 计算快速/慢速巨人、梯子或小丑在给定行走时间后的坐标，并给出对应全收落点列（`two_rows` / `three_rows_pe` / `three_rows_de` / `just_safe`）。
 
 ```sh
-puc extreme [--fast|--slow] [--type garg|ladder|jack] <行走时间>...
+puc extreme [--fast|--slow] [--type garg|ladder|jack] [--ice t1,t2,...] <行走时间>...
 ```
 
-多个行走时间为同行叠加段。`garg` 额外输出落点列；`ladder`/`jack` 仅输出坐标。
+多个行走时间为同行叠加段；`--ice` 对每段各自的时钟生效。`garg` 额外输出落点列；`ladder`/`jack` 仅输出坐标。
 
 ### `puc ipp`: 热过渡
 
 给定热过渡时机，输出后院 / 前院收两行、收三行及屋顶各炮尾列的同收落点列区间（区间为空时显示 `—(左~右)`）。  
-加 `--wave-len` 时额外输出巨人坐标与炸虚落点。
+加 `--wave-len` 时额外输出巨人坐标与炸虚落点（上一波巨人在其时钟 `波长 + 冰时机` 受冰；`--ice` ≤ 0 为不用冰）。
 
 ```sh
 puc ipp <热过渡时机> [--wave-len 加速波波长] [--ice 冰时机]
@@ -116,6 +119,6 @@ puc docs <conventions|seml|intercept|intercept-assumptions>
 ## 致谢
 
 - [拦截计算器](https://github.com/Rottenham/pvz-interception-calculator-rust)（`puc intercept` 基于此重写）
-- [万能表](https://www.bilibili.com/opus/952670329504792593)（`coord` / `time` / `extreme` / `ipp` 数据来源）
+- [万能表](https://www.bilibili.com/opus/952670329504792593)（`coord` / `time` / `extreme` / `ipp` 的计算方法来源；坐标现由内置模型计算）
 - [pvz-emulator](https://github.com/Rottenham/pvz-emulator-examples)（`puc seml` 内置模拟器）
 - [SEML](https://github.com/Rottenham/seml)（SEML 语法）
