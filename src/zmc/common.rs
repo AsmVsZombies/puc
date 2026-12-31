@@ -64,11 +64,11 @@ pub struct ZombieData {
     pub min_cs_normal: Option<i32>, // earliest valid lookup cs, normal wave
     pub min_cs_flag: Option<i32>,   // earliest valid lookup cs, flag wave
     pub coord_h: i32,               // 僵尸h (vertical render offset used by landing geometry)
-    pub flag_offset: i32,           // +x in flag wave (0: own *_flag column, or spawn x re-rolled)
 }
 
-pub struct PosDistribution {
-    pub dist: [f64; 880],
-    pub min: f64,
-    pub max: f64,
+impl ZombieData {
+    /// Flag-wave spawn shift (spawn_hugewave − spawn); 0 for types that re-roll their spawn x.
+    pub fn flag_shift(&self) -> i64 {
+        self.spawn_hugewave.0 - self.spawn.0
+    }
 }

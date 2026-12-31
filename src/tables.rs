@@ -256,7 +256,7 @@ lazy_static::lazy_static! {
             Variant {
                 key,
                 pos_col: z.pos_col.clone(), // pos_col always comes from the base zombie
-                flag: flag.unwrap_or(FlagMode::Offset(z.flag_offset)),
+                flag: flag.unwrap_or(FlagMode::Offset(z.flag_shift() as i32)),
                 min_cs_normal: ov.min_cs.map(|m| m.0).unwrap_or(z.min_cs_normal),
                 min_cs_flag: ov.min_cs.map(|m| m.1).unwrap_or(z.min_cs_flag),
                 max_cs_normal: ov.max_cs.and_then(|m| m.0),
@@ -341,6 +341,43 @@ mod tests {
     }
 
     #[test]
+    fn flag_shift_matches_former_offset_column() {
+        // The removed data.csv flag_offset column, per type; spawn_hugewave must reproduce it
+        // and shift both spawn ends equally.
+        use ZombieType::*;
+        let former = [
+            (Regular, 40),
+            (DCFast, 40),
+            (DCSlow, 40),
+            (Conehead, 40),
+            (PoleVaulting, 0),
+            (Buckethead, 40),
+            (Newspaper, 40),
+            (ScreenDoor, 40),
+            (Football, 40),
+            (Dancing, 40),
+            (Zomboni, 0),
+            (JackInTheBox, 40),
+            (Balloon, 40),
+            (Pogo, 40),
+            (Ladder, 40),
+            (Catapult, 0),
+            (Gargantuar, 0),
+            (GigaGargantuar, 0),
+        ];
+        for (t, off) in former {
+            let z = zmc::zombie_data(t);
+            assert_eq!(z.flag_shift(), off, "{t:?}");
+            assert_eq!(z.spawn_hugewave.1 - z.spawn.1, off, "{t:?}");
+        }
+        for v in VARIANTS.iter() {
+            if let FlagMode::Offset(o) = v.flag {
+                assert!(o == 0 || o == 40, "{}", v.key);
+            }
+        }
+    }
+
+    #[test]
     fn flag_offsets_come_from_zombie_data() {
         for key in ["pole", "zomboni", "catapult", "gargantuar"] {
             let variant = VARIANTS.iter().find(|v| v.key == key).unwrap();
@@ -352,7 +389,7 @@ mod tests {
 
         let regular = VARIANTS.iter().find(|v| v.key == "regular").unwrap();
         assert!(matches!(regular.flag, FlagMode::Offset(40)));
-        assert_eq!(zmc::zombie_data(ZombieType::GigaGargantuar).flag_offset, 0);
+        assert_eq!(zmc::zombie_data(ZombieType::GigaGargantuar).flag_shift(), 0);
 
         let snorkel = VARIANTS.iter().find(|v| v.key == "snorkel").unwrap();
         let dolphin = VARIANTS.iter().find(|v| v.key == "dolphin").unwrap();

@@ -1,13 +1,5 @@
-// use crate::common::*;
 use super::common::*;
-use libm::erfc;
-use num_traits::ToPrimitive;
 use rayon::prelude::*;
-
-#[cfg(debug_assertions)]
-pub const MINMAX_ONLY_MODE: bool = true; // 调试模式
-#[cfg(not(debug_assertions))]
-pub const MINMAX_ONLY_MODE: bool = true;
 
 #[derive(Clone, Copy)]
 struct IceSegment {
@@ -76,148 +68,64 @@ fn calc_time(data: &ZombieData, ice_times: &[i64], time: i64) -> TimePlan {
     }
 }
 
-// 对于一个冰段，返回 chill_time 和对应权重的列表
-fn get_segment_chill_states(seg: &IceSegment) -> Vec<(i64, Num)> {
-    let minimum_chill_multiplier: i64 = max(seg.freeze_span - seg.chill_time_max, 1);
+// Only the shortest and longest freeze of each ice: the extremes of the position come from the
+// extreme chill times.
+fn get_segment_chill_states(seg: &IceSegment) -> Vec<i64> {
     let chill_time_min = max(seg.chill_time_max - seg.freeze_span + 1, 0);
-    let mut result = Vec::new();
-    for chill_time in chill_time_min..=seg.chill_time_max {
-        if MINMAX_ONLY_MODE && chill_time != chill_time_min && chill_time != seg.chill_time_max {
-            continue;
-        }
-        let chill_weight = if seg.freeze_span == 1 {
-            Num::new(1, 1)
-        } else {
-            Num::new(
-                if chill_time == chill_time_min {
-                    minimum_chill_multiplier
-                } else {
-                    1
-                },
-                seg.freeze_span,
-            )
-        };
-        result.push((chill_time, chill_weight));
+    let mut result = vec![chill_time_min];
+    if seg.chill_time_max != chill_time_min {
+        result.push(seg.chill_time_max);
     }
     result
 }
 
 // 将目前状态与一个冰段卷积，得到冰段结束后的状态列表
-fn convolve_chill_states(base_states: &[(i64, Num)], seg: &IceSegment) -> Vec<(i64, Num)> {
+fn convolve_chill_states(base_states: &[i64], seg: &IceSegment) -> Vec<i64> {
     let seg_states = get_segment_chill_states(seg);
-    let mut next_states: HashMap<i64, Num> = HashMap::new();
-    for (base_sum, base_weight) in base_states {
-        for (seg_sum, seg_weight) in &seg_states {
-            let entry = next_states
-                .entry(*base_sum + *seg_sum)
-                .or_insert(Num::new(0, 1));
-            *entry += *base_weight * *seg_weight;
-        }
-    }
-    next_states.into_iter().collect()
+    let mut next: Vec<i64> = base_states
+        .iter()
+        .flat_map(|b| seg_states.iter().map(move |s| b + s))
+        .collect();
+    next.sort_unstable();
+    next.dedup();
+    next
 }
 
-// 将初始状态与多个冰段卷积，得到所有可能的总冰时间与对应权重
-fn get_total_chill_states(plan: &TimePlan) -> Vec<(i64, Num)> {
-    let mut states: Vec<(i64, Num)> = vec![(0, Num::new(1, 1))];
+// 将初始状态与多个冰段卷积，得到所有可能的总冰时间
+fn get_total_chill_states(plan: &TimePlan) -> Vec<i64> {
+    let mut states: Vec<i64> = vec![0];
     for seg in &plan.segments {
         states = convolve_chill_states(&states, seg);
     }
     states
 }
 
-fn calculate_constant(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
+fn merge(a: Option<(Num, Num)>, b: Option<(Num, Num)>) -> Option<(Num, Num)> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some((min(x.0, y.0), max(x.1, y.1))),
+        (x, None) => x,
+        (None, y) => y,
+    }
+}
+
+fn calculate_constant(data: &ZombieData, ice_times: &[i64], time: i64) -> (Num, Num) {
     let speed_min_norm = (data.speed.0 * 16384).round() / 16384;
     let speed_max_norm = (data.speed.1 * 16384).round() / 16384;
     let speed_min_chill = (data.speed.0 * Num::new(2, 5) * 16384).round() / 16384;
     let speed_max_chill = (data.speed.1 * Num::new(2, 5) * 16384).round() / 16384;
-    let mut contrib = [0.0; 880];
     let plan = calc_time(data, ice_times, time);
     let norm_time_total =
         plan.initial_norm_time + plan.segments.iter().map(|x| x.norm_time_after).sum::<i64>();
-    let chill_states = get_total_chill_states(&plan);
-    let spawn_span = data.spawn.1 - data.spawn.0 + 1;
-    let mut global_dx_min = Num::new(1000, 1);
-    let mut global_dx_max = Num::new(0, 1);
-    for (chill_time, state_weight) in chill_states {
-        let weight = state_weight / spawn_span;
-        let dx_min = speed_min_norm * norm_time_total + speed_min_chill * chill_time;
-        let dx_max = speed_max_norm * norm_time_total + speed_max_chill * chill_time;
-        global_dx_min = min(global_dx_min, dx_min);
-        global_dx_max = max(global_dx_max, dx_max);
-        let pos_min = data.spawn.1 - dx_max.ceil().to_integer();
-        let pos_max = data.spawn.1 - dx_min.ceil().to_integer();
-        if pos_min == pos_max {
-            contrib[pos_min as usize] += weight.to_f64().unwrap();
-        } else {
-            let l_ratio = (dx_max - dx_max.floor()) / (dx_max - dx_min);
-            let r_ratio = (dx_min.ceil() - dx_min) / (dx_max - dx_min);
-            contrib[pos_min as usize] += (weight * l_ratio).to_f64().unwrap();
-            contrib[pos_max as usize] += (weight * r_ratio).to_f64().unwrap();
-            for i in (pos_min + 1)..pos_max {
-                contrib[i as usize] += (weight / (dx_max - dx_min)).to_f64().unwrap();
-            }
-        }
-    }
-    let mut result = PosDistribution {
-        dist: [0.0; 880],
-        min: (Num::new(data.spawn.0, 1) - global_dx_max)
-            .to_f64()
-            .unwrap(),
-        max: (Num::new(data.spawn.1, 1) - global_dx_min)
-            .to_f64()
-            .unwrap(),
-    };
-    for i in 0..880 {
-        result.dist[i] = contrib[i..min(i + spawn_span as usize, 880)].iter().sum();
-    }
-    return result;
-}
-
-fn prob_between(l: f64, r: f64) -> f64 {
-    if l.abs() > r.abs() {
-        prob_between(-r, -l)
-    } else {
-        (erfc(l / std::f64::consts::SQRT_2) - erfc(r / std::f64::consts::SQRT_2)) / 2.0
-    }
-}
-
-fn calculate_dancecheat(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
-    let k = data.speed.0.to_f64().unwrap();
-    let mut contrib = [0.0; 880];
-    let plan = calc_time(data, ice_times, time);
-    let norm_time_total =
-        plan.initial_norm_time + plan.segments.iter().map(|x| x.norm_time_after).sum::<i64>();
-    let chill_states = get_total_chill_states(&plan);
-    let spawn_span = data.spawn.1 - data.spawn.0 + 1;
-    for (chill_time, state_weight) in chill_states {
-        let weight = state_weight.to_f64().unwrap() / spawn_span as f64;
-        let norm_time = norm_time_total as f64;
-        let chill_time = chill_time as f64;
-        let mean = (data.spawn.1 as f64) - k * (norm_time + chill_time / 2.0);
-        let std = k * (49.0 / 2700.0 * (norm_time + chill_time / 4.0)).sqrt();
-        let pos_min = (mean - 10.0 * std) as usize;
-        let pos_max = (mean + 10.0 * std) as usize;
-        for (pos, cell) in contrib
-            .iter_mut()
-            .enumerate()
-            .take(pos_max + 1)
-            .skip(pos_min)
-        {
-            let l = (pos as f64 - mean) / std;
-            let r = ((pos + 1) as f64 - mean) / std;
-            *cell += weight * prob_between(l, r);
-        }
-    }
-    let mut dist = [0.0; 880];
-    for i in 0..880 {
-        dist[i] = contrib[i..min(i + spawn_span as usize, 880)].iter().sum();
-    }
-    return PosDistribution {
-        dist,
-        min: dist.iter().position(|&x| x > 1e-9).unwrap() as f64,
-        max: 880.0 - 1.0 / 16384.0 - dist.iter().rev().position(|&x| x > 1e-9).unwrap() as f64,
-    };
+    get_total_chill_states(&plan)
+        .into_iter()
+        .map(|chill_time| {
+            (
+                speed_min_norm * norm_time_total + speed_min_chill * chill_time,
+                speed_max_norm * norm_time_total + speed_max_chill * chill_time,
+            )
+        })
+        .fold(None, |acc, x| merge(acc, Some(x)))
+        .unwrap()
 }
 
 // 返回分母 <=n 且在 (l, r) 之间的所有分数，外加 l 和 r
@@ -267,7 +175,7 @@ fn calculate_animation(
     ice_times: &[i64],
     time: i64,
     animation: Option<&Vec<Num>>,
-) -> PosDistribution {
+) -> (Num, Num) {
     let animation = animation.unwrap_or_else(|| match &data.movement_type {
         MovementType::Animation(x) | MovementType::Dancing(x) => x,
         _ => unreachable!(),
@@ -289,22 +197,18 @@ fn calculate_animation(
     // k 在 [k_segments[i], k_segments[i+1]) 范围内变化时 dx 正比于 k
     let has_chill = plan.segments.iter().any(|x| x.chill_time_max > 0);
     let k_segments = if has_chill {
-        fraction_between(n, k_min, k_max)
+        // A plan ending in a chilled tick reads its last frame at phase (n + 1) * k.
+        fraction_between(n + 1, k_min, k_max)
     } else {
         fraction_between(n / 2, k_min * 2, k_max * 2)
             .iter()
             .map(|x| x / 2)
             .collect()
     };
-    let (contrib, dx_global_min, dx_global_max) = k_segments
+    k_segments
         .par_windows(2)
         .map(|lr| {
             let (l, r) = (lr[0], lr[1]);
-            let mut contrib = [0.0; 880];
-            let mut dx_global_min = Num::new(1000, 1);
-            let mut dx_global_max = Num::new(0, 1);
-            let mut shift_min = Num::new(0, 1);
-            let mut shift_max = Num::new(0, 1);
             let mut phase = l * 2;
             let shift_norm_l: Vec<_> = animation
                 .iter()
@@ -323,15 +227,14 @@ fn calculate_animation(
                 .map(|x| (x * dis_scale_factor * r * 16384).round() / 16384)
                 .collect();
 
-            shift_min += total_shift(&shift_norm_l, plan.initial_norm_time, l * 2, phase);
-            shift_max += total_shift(&shift_norm_r, plan.initial_norm_time, l * 2, phase);
+            let shift_min = total_shift(&shift_norm_l, plan.initial_norm_time, l * 2, phase);
+            let shift_max = total_shift(&shift_norm_r, plan.initial_norm_time, l * 2, phase);
             phase += l * 2 * plan.initial_norm_time;
 
-            let mut states: Vec<(Num, Num, Num, Num)> =
-                vec![(phase, shift_min, shift_max, Num::new(1, 1))];
+            let mut states: Vec<(Num, Num, Num)> = vec![(phase, shift_min, shift_max)];
             let mut seg_index = 0usize;
             while seg_index < plan.segments.len() {
-                let mut run_states: Vec<(i64, Num)> = vec![(0, Num::new(1, 1))];
+                let mut run_states: Vec<i64> = vec![0];
                 let mut tail_norm_after: i64 = 0;
                 while seg_index < plan.segments.len() {
                     let seg = &plan.segments[seg_index];
@@ -342,176 +245,76 @@ fn calculate_animation(
                         break;
                     }
                 }
-                run_states.sort_unstable_by_key(|(run_chill, _)| *run_chill);
 
-                let mut next_states: Vec<(Num, Num, Num, Num)> = Vec::new();
-                for (phase, shift_min, shift_max, weight) in states {
-                    if run_states.is_empty() {
-                        continue;
-                    }
-                    let (chill_time_base, _) = run_states[0];
+                let mut next_states: Vec<(Num, Num, Num)> = Vec::new();
+                for (phase, shift_min, shift_max) in states {
+                    let chill_time_base = run_states[0];
                     let mut shift_min_cur =
                         shift_min + total_shift(&shift_l, chill_time_base, l, phase);
                     let mut shift_max_cur =
                         shift_max + total_shift(&shift_r, chill_time_base, l, phase);
                     let mut phase_cur = phase + l * chill_time_base;
                     let mut prev_chill = chill_time_base;
-                    for (run_chill, run_weight) in &run_states {
-                        let delta = *run_chill - prev_chill;
-                        for _ in 0..delta {
+                    for run_chill in &run_states {
+                        for _ in 0..(*run_chill - prev_chill) {
                             shift_min_cur +=
                                 shift_l[phase_cur.to_integer() as usize % animation.len()];
                             shift_max_cur +=
                                 shift_r[phase_cur.to_integer() as usize % animation.len()];
                             phase_cur += l;
                         }
-                        let shift_min_next = shift_min_cur
-                            + total_shift(&shift_norm_l, tail_norm_after, l * 2, phase_cur);
-                        let shift_max_next = shift_max_cur
-                            + total_shift(&shift_norm_r, tail_norm_after, l * 2, phase_cur);
-                        let phase_next = phase_cur + l * 2 * tail_norm_after;
                         next_states.push((
-                            phase_next,
-                            shift_min_next,
-                            shift_max_next,
-                            weight * *run_weight,
+                            phase_cur + l * 2 * tail_norm_after,
+                            shift_min_cur
+                                + total_shift(&shift_norm_l, tail_norm_after, l * 2, phase_cur),
+                            shift_max_cur
+                                + total_shift(&shift_norm_r, tail_norm_after, l * 2, phase_cur),
                         ));
                         prev_chill = *run_chill;
                     }
                 }
                 states = next_states;
             }
-            let spawn_span = data.spawn.1 - data.spawn.0 + 1;
-            let k_weight = if k_min == k_max {
-                Num::new(1, 1)
-            } else {
-                (r - l) / (k_max - k_min)
-            }; // avoid 0/0
-            for (_, dx_min, dx_max, state_weight) in states {
-                dx_global_min = min(dx_global_min, dx_min);
-                dx_global_max = max(dx_global_max, dx_max);
-                let weight = state_weight / spawn_span * k_weight;
-                let dx_l = dx_min.ceil().to_integer();
-                let dx_r = dx_max.ceil().to_integer();
-                for dx in dx_l..=dx_r {
-                    let ratio = if dx_min == dx_max {
-                        Num::new(1, 1)
-                    } else {
-                        let ratio_l =
-                            (max(Num::new(dx - 1, 1), dx_min) - dx_min) / (dx_max - dx_min);
-                        let ratio_r = (min(Num::new(dx, 1), dx_max) - dx_min) / (dx_max - dx_min);
-                        ratio_r - ratio_l
-                    };
-                    contrib[(data.spawn.1 - dx) as usize] +=
-                        weight.to_f64().unwrap() * ratio.to_f64().unwrap();
-                }
-            }
-            (contrib, dx_global_min, dx_global_max)
+            states
+                .into_iter()
+                .map(|(_, a, b)| (a, b))
+                .reduce(|x, y| (min(x.0, y.0), max(x.1, y.1)))
+                .unwrap()
         })
-        .reduce(
-            || ([0.0; 880], Num::new(1000, 1), Num::new(0, 1)),
-            |(contrib, dx_global_min, dx_global_max),
-             (contrib_, dx_global_min_, dx_global_max_)| {
-                let mut contrib = contrib;
-                for i in 0..880 {
-                    contrib[i] += contrib_[i];
-                }
-                (
-                    contrib,
-                    min(dx_global_min, dx_global_min_),
-                    max(dx_global_max, dx_global_max_),
-                )
-            },
-        );
-    let mut result = PosDistribution {
-        dist: [0.0; 880],
-        min: (Num::new(data.spawn.0, 1) - dx_global_max)
-            .to_f64()
-            .unwrap(),
-        max: (Num::new(data.spawn.1, 1) - dx_global_min)
-            .to_f64()
-            .unwrap(),
-    };
-    let spawn_span = (data.spawn.1 - data.spawn.0 + 1) as usize;
-    for i in 0..880 {
-        result.dist[i] = contrib[i..min(i + spawn_span, 880)].iter().sum();
-    }
-    return result;
+        .reduce_with(|x, y| (min(x.0, y.0), max(x.1, y.1)))
+        .unwrap()
 }
 
-fn calculate_regular(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
+fn calculate_regular(data: &ZombieData, ice_times: &[i64], time: i64) -> (Num, Num) {
     let MovementType::Regular(anim_a, anim_b) = &data.movement_type else {
         unreachable!();
     };
-    let dist_a = calculate_animation(data, ice_times, time, Some(anim_a));
-    let dist_b = calculate_animation(data, ice_times, time, Some(anim_b));
-    let mut result = PosDistribution {
-        dist: [0.0; 880],
-        min: f64::min(dist_a.min, dist_b.min),
-        max: f64::max(dist_a.max, dist_b.max),
-    };
-    for i in 0..880 {
-        result.dist[i] = (dist_a.dist[i] + dist_b.dist[i]) / 2.0;
-    }
-    return result;
+    let a = calculate_animation(data, ice_times, time, Some(anim_a));
+    let b = calculate_animation(data, ice_times, time, Some(anim_b));
+    (min(a.0, b.0), max(a.1, b.1))
 }
 
-fn calculate_dancing(data: &ZombieData, ice_times: &[i64], time: i64) -> PosDistribution {
+// The dancer walks until it stops to summon, 299..=310 ticks into its walk; ice is not modelled
+// beyond freezing that walk.
+fn calculate_dancing(data: &ZombieData, ice_times: &[i64], time: i64) -> (Num, Num) {
     let norm_time = calc_time(data, ice_times, time).initial_norm_time;
     if norm_time < 299 {
-        return calculate_animation(data, &[0], norm_time, None);
+        return calculate_animation(data, &[], norm_time, None);
     }
-    let maximum_norm_multiplier = max(310 - norm_time + 1, 1);
-    let mut result = PosDistribution {
-        dist: [0.0; 880],
-        min: 1000.0,
-        max: 0.0,
-    };
-    for norm in 299..=min(norm_time, 310) {
-        let d = calculate_animation(data, &[0], norm, None);
-        result.min = f64::min(result.min, d.min);
-        result.max = f64::max(result.max, d.max);
-        let multiplier = if norm == min(norm_time, 310) {
-            maximum_norm_multiplier
-        } else {
-            1
-        };
-        for i in 0..880 {
-            result.dist[i] += d.dist[i] * multiplier as f64 / 12.0;
-        }
-    }
-    return result;
+    (299..=min(norm_time, 310))
+        .map(|norm| calculate_animation(data, &[], norm, None))
+        .reduce(|x, y| (min(x.0, y.0), max(x.1, y.1)))
+        .unwrap()
 }
 
-fn calculate_zomboni(data: &ZombieData, _ice_times: &[i64], time: i64) -> PosDistribution {
-    let mut result = PosDistribution {
-        dist: [0.0; 880],
-        min: 1000.0,
-        max: 0.0,
-    };
-    for spawn in data.spawn.0..=data.spawn.1 {
-        let mut pos = spawn as f64;
-        for _ in 0..time {
-            pos -= ((pos - 700.0).floor() / 2000.0 + 0.25).clamp(0.1, 0.25);
-        }
-        result.dist[pos as usize] += 1.0 / (data.spawn.1 - data.spawn.0 + 1) as f64;
-        result.min = f64::min(result.min, pos);
-        result.max = f64::max(result.max, pos);
-    }
-    return result;
-}
-
-pub fn calculate_pos_distribution(
-    data: &ZombieData,
-    ice_times: &[i64],
-    time: i64,
-) -> PosDistribution {
-    match data.movement_type {
+/// Extremes `(dx_min, dx_max)` of the walked distance (px) after `time` updates, over every speed
+/// and freeze length, or `None` for movement types the model does not cover (DC, zomboni).
+pub fn dx_extremes(data: &ZombieData, ice_times: &[i64], time: i64) -> Option<(Num, Num)> {
+    Some(match data.movement_type {
         MovementType::Constant => calculate_constant(data, ice_times, time),
         MovementType::Animation(_) => calculate_animation(data, ice_times, time, None),
         MovementType::Regular(_, _) => calculate_regular(data, ice_times, time),
-        MovementType::DanceCheat => calculate_dancecheat(data, ice_times, time),
         MovementType::Dancing(_) => calculate_dancing(data, ice_times, time),
-        MovementType::Zomboni => calculate_zomboni(data, ice_times, time),
-    }
+        MovementType::DanceCheat | MovementType::Zomboni => return None,
+    })
 }
