@@ -71,3 +71,13 @@ fn door_walks_like_regular() {
     assert_eq!(a, b);
     assert_eq!(zombie_data(ZombieType::Regular).alt_anim.as_ref().unwrap().len(), 41);
 }
+
+#[test]
+fn range_matches_all() {
+    let w = Walk::land(ZombieType::Regular).unwrap();
+    for ice in [&[][..], &[1][..], &[300, 1000][..]] {
+        let (lo, hi) = w.dx_all(ice, 900);
+        let (rl, rh) = w.dx_range(ice, 400, 900);
+        assert_eq!((&lo[400..], &hi[400..]), (&rl[..], &rh[..]), "{ice:?}");
+    }
+}

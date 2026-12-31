@@ -78,11 +78,17 @@ impl Walk {
 
     /// Walked-distance extremes for every tick `0..=t_end` (`lo`, `hi`).
     pub fn dx_all(&self, ice: &[i64], t_end: i64) -> (Vec<i64>, Vec<i64>) {
+        self.dx_range(ice, 0, t_end)
+    }
+
+    /// Walked-distance extremes for every tick `from..=t_end` (`lo`, `hi`, index `t - from`);
+    /// cheaper than `dx_all` when `from` is late.
+    pub fn dx_range(&self, ice: &[i64], from: i64, t_end: i64) -> (Vec<i64>, Vec<i64>) {
         let ice = normalize(ice, t_end);
         let tr = self
             .problems
             .iter()
-            .map(|p| engine::extremes_all(p, &ice, t_end))
+            .map(|p| engine::extremes_range(p, &ice, from, t_end))
             .reduce(|a, b| a.merge(b))
             .unwrap();
         (tr.lo, tr.hi)

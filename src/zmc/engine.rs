@@ -225,18 +225,27 @@ struct Ctx<'a> {
     sr: &'a Steps,
 }
 
-/// Per-tick extremes: `lo[t]` = min walked distance (slowest), `hi[t]` = max (fastest).
+/// Per-tick extremes for ticks `from..from + lo.len()`: `lo[t - from]` = min walked distance
+/// (slowest), `hi[t - from]` = max (fastest).
 pub struct Track {
+    pub from: usize,
     pub lo: Vec<i64>,
     pub hi: Vec<i64>,
 }
 
 impl Track {
-    fn new(t_end: usize) -> Track {
-        Track {
-            lo: vec![i64::MAX; t_end + 1],
-            hi: vec![i64::MIN; t_end + 1],
+    fn new(from: usize, to: usize) -> Track {
+        let n = (to + 1).saturating_sub(from);
+        let mut tr = Track {
+            from,
+            lo: vec![i64::MAX; n],
+            hi: vec![i64::MIN; n],
+        };
+        if from == 0 && n > 0 {
+            tr.lo[0] = 0;
+            tr.hi[0] = 0;
         }
+        tr
     }
 
     pub fn merge(mut self, o: Track) -> Track {
@@ -250,15 +259,22 @@ impl Track {
     }
 }
 
+// Ticks t + 1..=t + n moving by a (slowest) / b (fastest) per tick; only the track's range is kept.
 #[inline(always)]
 fn record(tr: &mut Track, t: usize, n: usize, dl: i64, dr: i64, a: i64, b: i64) {
-    let lo = &mut tr.lo[t + 1..=t + n];
-    for (j, v) in lo.iter_mut().enumerate() {
-        *v = min(*v, dl + (j as i64 + 1) * a);
+    let first = (t + 1).max(tr.from);
+    let last = (t + n + 1).min(tr.from + tr.lo.len()); // exclusive
+    if first >= last {
+        return;
     }
-    let hi = &mut tr.hi[t + 1..=t + n];
+    let j0 = (first - t) as i64;
+    let lo = &mut tr.lo[first - tr.from..last - tr.from];
+    for (j, v) in lo.iter_mut().enumerate() {
+        *v = min(*v, dl + (j0 + j as i64) * a);
+    }
+    let hi = &mut tr.hi[first - tr.from..last - tr.from];
     for (j, v) in hi.iter_mut().enumerate() {
-        *v = max(*v, dr + (j as i64 + 1) * b);
+        *v = max(*v, dr + (j0 + j as i64) * b);
     }
 }
 
@@ -453,17 +469,16 @@ impl Problem {
         }
     }
 
-    /// Walked-distance extremes after `t_end` updates (single tick) or per tick `0..=t_end`.
-    fn solve<const REC: bool>(&self, ice: &[i64], t_end: i64) -> (Track, (i64, i64)) {
+    /// Walked-distance extremes after `t_end` updates (single tick) or per tick `from..=t_end`.
+    fn solve<const REC: bool>(&self, ice: &[i64], from: i64, t_end: i64) -> (Track, (i64, i64)) {
         let tree = build(self.rules, ice, t_end, Pick::Extremes);
         let m = self.shape.frames();
-        let size = if REC { t_end as usize } else { 0 };
-        let init = |tr: &mut Track| {
-            if REC {
-                tr.lo[0] = 0;
-                tr.hi[0] = 0;
-            }
+        let (from, size) = if REC {
+            (from as usize, t_end as usize)
+        } else {
+            (1, 0)
         };
+        let init = |_: &mut Track| {};
         if let Shape::Constant = self.shape {
             let sl = self.shape.steps(self.k_min.0, self.k_min.1);
             let sr = self.shape.steps(self.k_max.0, self.k_max.1);
@@ -474,7 +489,7 @@ impl Problem {
                 sl: &sl,
                 sr: &sr,
             };
-            let mut tr = Track::new(size);
+            let mut tr = Track::new(from, size);
             init(&mut tr);
             let mut leaf = (i64::MAX, i64::MIN);
             dfs::<REC>(&c, &tree, start(1, 0, 0, 1), &mut tr, &mut leaf);
@@ -507,7 +522,7 @@ impl Problem {
             .par_iter()
             .fold(
                 || {
-                    let mut tr = Track::new(size);
+                    let mut tr = Track::new(from, size);
                     init(&mut tr);
                     (tr, (i64::MAX, i64::MIN))
                 },
@@ -555,7 +570,7 @@ impl Problem {
                 },
             )
             .reduce(
-                || (Track::new(size), (i64::MAX, i64::MIN)),
+                || (Track::new(from, size), (i64::MAX, i64::MIN)),
                 |a, b| (a.0.merge(b.0), (min(a.1 .0, b.1 .0), max(a.1 .1, b.1 .1))),
             )
     }
@@ -585,12 +600,12 @@ fn chunks(lu: (i64, i64), ru: (i64, i64), order: i64) -> Vec<((i64, i64), (i64, 
 
 /// Walked-distance extremes `(min, max)` after `t_end` updates.
 pub fn extremes(p: &Problem, ice: &[i64], t_end: i64) -> (i64, i64) {
-    p.solve::<false>(ice, t_end).1
+    p.solve::<false>(ice, 0, t_end).1
 }
 
-/// Walked-distance extremes for every tick `0..=t_end`.
-pub fn extremes_all(p: &Problem, ice: &[i64], t_end: i64) -> Track {
-    p.solve::<true>(ice, t_end).0
+/// Walked-distance extremes for every tick `from..=t_end`.
+pub fn extremes_range(p: &Problem, ice: &[i64], from: i64, t_end: i64) -> Track {
+    p.solve::<true>(ice, from, t_end).0
 }
 
 /// One realization per tick `0..=t_end`: the fastest (left limit at k_max, shortest freezes) or
@@ -623,9 +638,7 @@ pub fn path(p: &Problem, ice: &[i64], t_end: i64, fast: bool) -> Vec<i64> {
         sl: &s,
         sr: &s,
     };
-    let mut tr = Track::new(t_end as usize);
-    tr.lo[0] = 0;
-    tr.hi[0] = 0;
+    let mut tr = Track::new(0, t_end as usize);
     let mut leaf = (i64::MAX, i64::MIN);
     let st = if m == 1 {
         start(1, 0, 0, 1)
