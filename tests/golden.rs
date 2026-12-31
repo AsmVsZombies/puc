@@ -145,9 +145,11 @@ fn coord_front_matches_sheet() {
 fn coord_back_doom_matches() {
     // doom: hit span 3 -> 7 relative-row columns; landing cols print in integer-grid
     // units (center = col*80, the inverse of `time`'s doom placement).
+    // Deliberately one tick off the 万能表 workbook: puc's doom time is the effect tick (plant
+    // phase, sees positions at the end of the previous tick), so the sheet's 685 row is 686.
     let o = run(&[
         "coord",
-        "685",
+        "686",
         "--scene",
         "pe",
         "--kind",
@@ -178,9 +180,10 @@ fn time_roof_doom_follows_roof_slope() {
 
 #[test]
 fn coord_roof_doom_lists_integer_columns() {
+    // doom effect tick 686 = positions at 685
     let o = run(&[
         "coord",
-        "685",
+        "686",
         "--scene",
         "re",
         "--kind",
@@ -258,6 +261,54 @@ fn coord_range_is_sorted_for_right_walkers() {
     let o = run(&["coord", "3000", "--zombies", "digger_reverse"]);
     let row = o.lines().find(|l| l.contains("digger_reverse")).unwrap();
     assert!(row.contains("84~89"), "{row}");
+}
+#[test]
+fn doom_coord_and_time_agree() {
+    // Doom time is the effect tick in both calculators: coord at T includes column 7 two rows
+    // up iff T is inside time's window for that column. (Row 1 is used because there both window
+    // ends come from the explosion reach, not from the damage domain, which coord only flags.)
+    let o = run(&["time", "pe", "doom", "3", "7", "--zombies", "gargantuar"]);
+    let row = o.lines().find(|l| l.contains("gargantuar")).unwrap();
+    // cells are rows 1..6
+    let cell = row.split_whitespace().nth(1).unwrap();
+    let (a, b) = cell.split_once('~').unwrap();
+    let (a, b): (i32, i32) = (a.parse().unwrap(), b.parse().unwrap());
+    let includes_7 = |t: i32| -> bool {
+        let o = run(&[
+            "coord",
+            &t.to_string(),
+            "--kind",
+            "doom",
+            "--zombies",
+            "gargantuar",
+        ]);
+        let Some(row) = o.lines().find(|l| l.contains("gargantuar")) else {
+            return false;
+        };
+        // zombie, x-range, full flag (may be blank), then 7 cells (above 3 … below 3)
+        let cells: Vec<&str> = row.split_whitespace().rev().take(7).collect();
+        let above2 = cells[5];
+        match above2.split_once('~') {
+            Some((lo, hi)) => {
+                lo.parse::<f64>().unwrap() <= 7.0 && 7.0 <= hi.parse::<f64>().unwrap()
+            }
+            None => false,
+        }
+    };
+    assert!(!includes_7(a - 1) && includes_7(a), "{a}");
+    assert!(includes_7(b) && !includes_7(b + 1), "{b}");
+}
+
+#[test]
+fn doom_time_must_be_positive() {
+    let err = run_err(&["coord", "0", "--kind", "doom"]);
+    assert!(err.contains("1"), "{err}");
+}
+
+#[test]
+fn ipp_empty_interval_keeps_endpoints() {
+    let o = run(&["ipp", "700", "--wave-len", "601"]);
+    assert!(o.contains("—("), "{o}");
 }
 #[test]
 fn time_back_matches_sheet() {

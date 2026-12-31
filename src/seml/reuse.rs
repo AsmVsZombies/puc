@@ -21,7 +21,7 @@ struct Shot {
 }
 
 pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
-    let parsed = parser::parse(text, strict, parser::WaveNumbering::Contiguous)?;
+    let parsed = parser::parse(text, strict, super::SemlType::Reuse)?;
     // `parse_int_arg` already guarantees ncobs > 0 when present.
     let ncobs = parsed
         .params

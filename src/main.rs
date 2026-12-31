@@ -46,7 +46,7 @@ enum Command {
     },
     /// 落点计算器：给定爆炸生效时机，对每种僵尸类型计算收上/本/下行的落点列范围
     Coord {
-        /// 炮或毁灭菇的爆炸生效时机 (cs)
+        /// 爆炸生效时机 (cs)。核武为生效时刻（种植阶段，看到上一刻末的僵尸位置，与 intercept 一致），须 ≥ 1
         time: i32,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
@@ -64,7 +64,7 @@ enum Command {
         #[arg(long)]
         zombies: Option<String>,
     },
-    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的爆炸生效时机窗口。
+    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的爆炸生效时机窗口（核武为生效时刻）。
     Time {
         #[arg(value_enum)]
         scene: SceneArg,

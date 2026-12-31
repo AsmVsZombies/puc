@@ -32,6 +32,16 @@ impl ExplodeKind {
         }
     }
 
+    /// Ticks between the position-table tick and the effect tick the user gives. A cob explodes
+    /// in the projectile phase and sees zombies of the same tick; a doom acts in the plant phase
+    /// and sees them at the end of the previous tick (same convention as `intercept`).
+    pub fn effect_delay(self) -> i32 {
+        match self {
+            ExplodeKind::Cob => 0,
+            ExplodeKind::Doom => 1,
+        }
+    }
+
     /// Hit span: number of rows above/below the explosion row it can also damage
     /// (cob 1 → 3 rows total; doom 3 → 7 rows total).
     pub fn hit_span(self) -> i32 {

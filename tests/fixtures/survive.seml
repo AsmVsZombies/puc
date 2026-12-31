@@ -1,6 +1,5 @@
 # 存活测试：PE 各类型受击率（小 repeat 仅供冒烟测试）
 scene:PE
-dance:true
 repeat:50
 
 w 401

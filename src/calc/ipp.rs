@@ -9,7 +9,7 @@
 //! position (炸虚落点); this uses card equivalence (卡等效: 1 ice = perfect-prejudge ice)
 //! with the ice timing (default 1). Omitting `wave_len` skips the 炸虚落点 calculation.
 
-use super::{fmt_col, fmt_range};
+use super::fmt_col;
 use crate::tables::{FAST, SLOW};
 
 // back/front collect offsets: (zomboni_lo_off, zomboni_hi_off, miner_lo_off, miner_hi_off)
@@ -36,6 +36,16 @@ fn car_miner_range(
     let miner_lo = (miner_slow.floor() as f64 - mlo as f64) / 80.0;
     let miner_hi = (miner_fast.floor() as f64 + mhi as f64) / 80.0;
     (zomboni_lo.max(miner_lo), zomboni_hi.min(miner_hi))
+}
+
+// Like `fmt_range`, but an empty interval keeps its raw (reversed) endpoints so the user sees
+// how far apart the zomboni and digger windows are.
+fn fmt_ipp_range(lo: f64, hi: f64) -> String {
+    if lo > hi + 1e-9 {
+        format!("—({}~{})", fmt_col(lo), fmt_col(hi))
+    } else {
+        format!("{}~{}", fmt_col(lo), fmt_col(hi))
+    }
 }
 
 pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), String> {
@@ -96,17 +106,17 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_back"),
         t!("ipp_c2"),
-        fmt_range(b2l, b2h),
+        fmt_ipp_range(b2l, b2h),
         t!("ipp_c3"),
-        fmt_range(b3l, b3h)
+        fmt_ipp_range(b3l, b3h)
     );
     outln!(
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_front"),
         t!("ipp_c2"),
-        fmt_range(f2l, f2h),
+        fmt_ipp_range(f2l, f2h),
         t!("ipp_c3"),
-        fmt_range(f3l, f3h)
+        fmt_ipp_range(f3l, f3h)
     );
 
     // roof: single cob-landing column to hit zomboni at the row above/same/below, per cob col.

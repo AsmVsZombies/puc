@@ -185,6 +185,9 @@ coord_need_roof_tail:
 coord_bad_roof_tail:
   en: "roof tail column must be 1..=8"
   zh: "炮尾列应为 1~8"
+coord_bad_doom_time:
+  en: "doom time is its effect tick (plant phase) and should be >= 1"
+  zh: "核武时机为生效时刻（种植阶段），应≥1"
 coord_hdr_zombie:
   en: "zombie"
   zh: "僵尸"

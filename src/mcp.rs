@@ -26,7 +26,7 @@ use crate::seml;
 /// Server-level orientation shown to MCP clients on connect.
 const INSTRUCTIONS: &str = "植物大战僵尸终极计算器 —— 玉米炮/核武落点与时机计算器、极限巨人坐标、\
     热过渡落点计算、SEML 场景模拟器，以及有状态的拦截指令解释器。时间单位为厘秒 (cs)；列以炮为基准\
-    （x 列灰烬 = x+0.0875列炮）。工具输出纯文本；失败通过 isError 返回并附带诊断信息。完整语法参考以\
+    （x 列灰烬 = x+0.0875列炮）。核武时机一律为生效时刻（种植阶段，看到上一刻末的僵尸位置）。工具输出纯文本；失败通过 isError 返回并附带诊断信息。完整语法参考以\
     资源形式暴露：读取 puc://docs/intercept 获取 puc_intercept 指令语法，读取 puc://docs/seml \
     获取 SEML 语法，读取 puc://docs/intercept-assumptions 获取拦截计算的简化假设。";
 
@@ -67,7 +67,8 @@ struct InterceptParams {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct CoordParams {
-    /// 炮或毁灭菇的爆炸生效时机，单位厘秒（>= 0）。
+    /// 爆炸生效时机，单位厘秒（>= 0）。核武为生效时刻（种植阶段，看到上一刻末的僵尸位置，
+    /// 与 puc_intercept 的 doom 一致），须 >= 1。
     time: i32,
     /// 波类型："normal" 或 "flag"。默认 "normal"。
     #[serde(default)]
@@ -98,7 +99,7 @@ struct CoordParams {
 struct TimeParams {
     /// 场地："de"（前院）、"pe"（泳池/后院）、"re"（屋顶）。
     scene: String,
-    /// 爆炸类型："cob" 或 "doom"。
+    /// 爆炸类型："cob" 或 "doom"。doom 的时机窗口为生效时刻（种植阶段，比位置表晚 1）。
     kind: String,
     /// 命中行（1..=5，pe 为 1..=6）。
     row: i32,

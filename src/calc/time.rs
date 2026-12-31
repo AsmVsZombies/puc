@@ -96,10 +96,11 @@ fn roof_cob_xy(col: f64, row: i32, tail: i32) -> (f64, f64) {
     (c.x as f64, c.y as f64)
 }
 
-/// Ticks in `wc`'s valid range at which the whole batch (fast and slow realizations) lies in
-/// `[lo_thr, hi_thr)` after the wave offset. Checked per tick because positions are not
-/// monotone for every variant (digger_reverse walks right, newspaper sways).
-fn window(wc: &WaveCol, lo_thr: f64, hi_thr: f64) -> Ticks {
+/// Effect ticks (position tick + `delay`) whose position tick is in `wc`'s valid range and has
+/// the whole batch (fast and slow realizations) in `[lo_thr, hi_thr)` after the wave offset.
+/// Checked per tick because positions are not monotone for every variant (digger_reverse walks
+/// right, newspaper sways).
+fn window(wc: &WaveCol, lo_thr: f64, hi_thr: f64, delay: i32) -> Ticks {
     let fast = FAST.raw(&wc.col);
     let slow = SLOW.raw(&wc.col);
     let flags: Vec<bool> = (wc.min_cs..=wc.max_cs)
@@ -108,7 +109,7 @@ fn window(wc: &WaveCol, lo_thr: f64, hi_thr: f64) -> Ticks {
             f.max(s) < hi_thr - wc.off && f.min(s) >= lo_thr - wc.off
         })
         .collect();
-    Ticks::from_flags(wc.min_cs, &flags, false)
+    Ticks::from_flags(wc.min_cs + delay, &flags, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -203,7 +204,7 @@ pub fn run(
                 coord_max
             };
 
-            let ticks = window(&wc, cm, c_big + 0.9999);
+            let ticks = window(&wc, cm, c_big + 0.9999, kind.effect_delay());
             if ticks.is_empty() {
                 cells.push("—".to_string());
             } else {

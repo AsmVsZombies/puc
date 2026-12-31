@@ -133,6 +133,10 @@ pub fn run(
     if time < 0 {
         return Err(t!("calc_bad_time").to_string());
     }
+    if kind == ExplodeKind::Doom && time < 1 {
+        return Err(t!("coord_bad_doom_time").to_string());
+    }
+    let pos_tick = time - kind.effect_delay();
     let geom = scene_geom(scene, kind, roof_tail)?;
     let selected = tables::select(zombies)?;
     let radius = kind.radius();
@@ -187,11 +191,11 @@ pub fn run(
         let (min_x, max_x) = match x_override {
             Some((lo, hi)) => (lo as f64, hi as f64),
             None => {
-                if !wc.contains(time) {
+                if !wc.contains(pos_tick) {
                     continue; // 屏蔽: outside this variant's valid window
                 }
-                let a = (FAST.x_at(&wc.col, time) as f64 + wc.off).trunc();
-                let b = (SLOW.x_at(&wc.col, time) as f64 + wc.off).trunc();
+                let a = (FAST.x_at(&wc.col, pos_tick) as f64 + wc.off).trunc();
+                let b = (SLOW.x_at(&wc.col, pos_tick) as f64 + wc.off).trunc();
                 (a.min(b), a.max(b))
             }
         };

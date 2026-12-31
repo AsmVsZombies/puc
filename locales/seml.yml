@@ -52,6 +52,12 @@ seml_invalid_protect_token:
 seml_protect_required:
   en: "%{kind} needs at least one protect position"
   zh: "%{kind} 测试至少需要一个保护位置（protect:）"
+seml_param_not_applicable:
+  en: "%{field}: is not used by the %{kind} test; remove it"
+  zh: "%{kind} 测试不使用 %{field}:，请删除该行"
+seml_pogo_single_wave:
+  en: "pogo uses only one wave; remove the extra w line"
+  zh: "pogo 测试只使用一波，请删除多余的 w 行"
 seml_scene_required:
   en: "%{kind} needs a scene: header (DE/NE/PE/FE/RE/ME)"
   zh: "%{kind} 测试需要填写 scene:（DE/NE/PE/FE/RE/ME）"

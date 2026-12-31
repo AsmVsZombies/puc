@@ -150,10 +150,7 @@ pub fn run_text(
         return reuse::run_text(text, compact, strict);
     }
 
-    let parsed = match kind {
-        SemlType::Refresh => parser::parse(text, strict, parser::WaveNumbering::Permissive)?,
-        _ => parser::parse(text, strict, parser::WaveNumbering::Contiguous)?,
-    };
+    let parsed = parser::parse(text, strict, kind)?;
 
     let Some(original_scene) = parsed.config.setting.original_scene.as_deref() else {
         return Err(t!("seml_scene_required", kind = kind.as_str()).to_string());

@@ -20,9 +20,51 @@ pub struct Parsed {
 type R<T> = Result<T, String>;
 
 #[derive(Clone, Copy)]
-pub(crate) enum WaveNumbering {
+enum WaveNumbering {
     Contiguous,
     Permissive,
+}
+
+/// Header fields other than `scene:` (which every type accepts). A known field that the
+/// selected test ignores is an error even in lenient mode: it would silently do nothing.
+const HEADER_FIELDS: &[&str] = &[
+    "protect",
+    "repeat",
+    "require",
+    "ban",
+    "huge",
+    "activate",
+    "dance",
+    "natural",
+    "cobDelay",
+    "rawExplode",
+    "std",
+    "hitThres",
+    "types",
+    "rows",
+    "targetPos",
+    "avzTime",
+    "ncobs",
+    "loop",
+];
+
+/// Whether test `kind` reads header `field` (see build_params, the calc_*.cpp shims and the
+/// formatters for what each test consumes).
+fn field_applies(field: &str, kind: SemlType) -> bool {
+    use SemlType::*;
+    let sim = kind != Reuse;
+    match field {
+        "protect" => matches!(kind, Pos | Smash | Explode | Pogo | Survive),
+        "repeat" | "avzTime" => sim,
+        "require" | "ban" | "activate" | "dance" | "natural" => kind == Refresh,
+        "huge" => matches!(kind, Pos | Refresh | Survive),
+        "cobDelay" | "std" => matches!(kind, Pos | Smash | Explode | Refresh | Survive),
+        "rawExplode" => kind == Explode,
+        "hitThres" => kind == Survive,
+        "types" | "rows" | "targetPos" => kind == Pos,
+        "ncobs" | "loop" => kind == Reuse,
+        _ => true,
+    }
 }
 
 fn e(line_num: usize, msg: &str, src: &str) -> String {
@@ -52,9 +94,16 @@ struct Line {
     line: String,
 }
 
-/// Parse a full SEML document. When `strict` is false, unrecognized header-style
-/// lines (whose first token contains `:`) are silently skipped instead of erroring.
-pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> R<Parsed> {
+/// Parse a full SEML document for test `kind`. When `strict` is false, unrecognized
+/// header-style lines (whose first token contains `:`) are silently skipped instead of
+/// erroring; known fields that `kind` ignores always error.
+pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
+    // refresh tests each wave number on its own, so gaps and repeats are allowed there.
+    let wave_numbering = if kind == SemlType::Refresh {
+        WaveNumbering::Permissive
+    } else {
+        WaveNumbering::Contiguous
+    };
     let raw: Vec<String> = text
         .split('\n')
         .map(|l| l.trim_end_matches('\r').to_string())
@@ -81,6 +130,23 @@ pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> 
         }
         let line = replace_variables(&variables, line);
         let symbol = line.split(' ').next().unwrap_or("");
+
+        if let Some(field) = HEADER_FIELDS
+            .iter()
+            .find(|f| symbol.strip_prefix(**f).is_some_and(|r| r.starts_with(':')))
+        {
+            if !field_applies(field, kind) {
+                return Err(e(
+                    line_num,
+                    &t!(
+                        "seml_param_not_applicable",
+                        field = field,
+                        kind = kind.as_str()
+                    ),
+                    &line,
+                ));
+            }
+        }
 
         if symbol.starts_with("protect:") {
             parse_protect(&mut config, line_num, &line)?;
@@ -166,6 +232,9 @@ pub(crate) fn parse(text: &str, strict: bool, wave_numbering: WaveNumbering) -> 
                 params.r#loop = Some(b);
             }
         } else if symbol.starts_with('w') {
+            if kind == SemlType::Pogo && !config.waves.is_empty() {
+                return Err(e(line_num, &t!("seml_pogo_single_wave"), &line));
+            }
             parse_wave(&mut config, line_num, &line, avz_time, wave_numbering)?;
         } else if let Some(cob_num) = cob_kind(&symbol.to_uppercase()) {
             parse_cob(&mut config, line_num, &line, cob_num)?;
@@ -1344,7 +1413,7 @@ repeat:20000
 w 601 900
 C 445+200 1256 9
 ";
-        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
+        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
         let scenario = serde_json::to_value(&parsed.config).unwrap();
         assert_eq!(
             scenario,
@@ -1382,7 +1451,7 @@ SET x x+24
 w 1500
 P x 2 9
 ";
-        let parsed = parse(text, false, WaveNumbering::Contiguous).unwrap();
+        let parsed = parse(text, false, SemlType::Pos).unwrap();
         let Action::Cob { time, .. } = &parsed.config.waves[0].actions[0] else {
             panic!("expected cob");
         };
@@ -1396,7 +1465,7 @@ scene:PE
 w1~3 601
 PP 225 25 9
 ";
-        let parsed = parse(text, false, WaveNumbering::Contiguous).unwrap();
+        let parsed = parse(text, false, SemlType::Pos).unwrap();
         assert_eq!(parsed.config.waves.len(), 3);
         for (i, w) in parsed.config.waves.iter().enumerate() {
             assert_eq!(w.wave_num, i as i32 + 1);
@@ -1408,13 +1477,13 @@ PP 225 25 9
     #[test]
     fn default_wave_numbering_rejects_non_contiguous_explicit_waves() {
         let skipped = "scene:PE\nw1 601\nw3 601\n";
-        assert!(parse(skipped, false, WaveNumbering::Contiguous).is_err());
+        assert!(parse(skipped, false, SemlType::Pos).is_err());
 
         let duplicated = "scene:PE\nw1 601\nw1 601\n";
-        assert!(parse(duplicated, false, WaveNumbering::Contiguous).is_err());
+        assert!(parse(duplicated, false, SemlType::Pos).is_err());
 
         let backward = "scene:PE\nw1 601\nw2 601\nw1 601\n";
-        assert!(parse(backward, false, WaveNumbering::Contiguous).is_err());
+        assert!(parse(backward, false, SemlType::Pos).is_err());
     }
 
     #[test]
@@ -1426,7 +1495,7 @@ w3 601
 w3 601
 w2 601
 ";
-        let parsed = parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+        let parsed = parse(text, false, SemlType::Refresh).expect("parse ok");
         let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
         assert_eq!(wave_nums, vec![1, 3, 3, 2]);
 
@@ -1447,7 +1516,7 @@ scene:PE
 w5 601
 w 601
 ";
-        let parsed = parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+        let parsed = parse(text, false, SemlType::Refresh).expect("parse ok");
         let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
         assert_eq!(wave_nums, vec![5, 6]);
 
@@ -1456,7 +1525,7 @@ scene:PE
 w99 601
 w 601
 ";
-        let err = parse(text, false, WaveNumbering::Permissive)
+        let err = parse(text, false, SemlType::Refresh)
             .map(|_| ())
             .unwrap_err();
         assert!(err.contains("w"), "got: {err}");
@@ -1469,23 +1538,21 @@ scene:PE
 w5 601
 C_POS 446 1256 9 choose:3 waves:1,5
 ";
-        parse(text, false, WaveNumbering::Permissive).expect("parse ok");
+        parse(text, false, SemlType::Refresh).expect("parse ok");
     }
 
     #[test]
     fn unknown_zombie_suggests_closest() {
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\ntypes:gigaa\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false, WaveNumbering::Contiguous)
-            .map(|_| ())
-            .unwrap_err();
+        let err = parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err();
         assert!(err.contains("未知僵尸类型"), "got: {err}");
     }
 
     #[test]
     fn scene_allows_space_after_colon() {
         let text = "scene: PE\nw 601\nPP 225 25 9\n";
-        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
+        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
         assert_eq!(parsed.config.setting.original_scene.as_deref(), Some("PE"));
     }
 
@@ -1494,13 +1561,53 @@ C_POS 446 1256 9 choose:3 waves:1,5
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\nfoo: bar\nw 601\nPP 225 25 9\n";
         // Lenient (default): the unknown header line is skipped.
-        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("lenient parse ok");
+        let parsed = parse(text, false, SemlType::Pos).expect("lenient parse ok");
         assert_eq!(parsed.config.waves.len(), 1);
         // Strict: the unknown header line errors.
-        let err = parse(text, true, WaveNumbering::Contiguous)
+        let err = parse(text, true, SemlType::Pos).map(|_| ()).unwrap_err();
+        assert!(err.contains("未知符号"), "got: {err}");
+    }
+
+    #[test]
+    fn inapplicable_header_errors_even_when_lenient() {
+        rust_i18n::set_locale("zh");
+        let text = "scene:PE\nrawExplode:true\nw 601\nPP 225 25 9\n";
+        for strict in [false, true] {
+            let err = parse(text, strict, SemlType::Pos).map(|_| ()).unwrap_err();
+            assert!(
+                err.contains("rawExplode:") && err.contains("pos"),
+                "got: {err}"
+            );
+        }
+        parse(
+            "scene:PE\nprotect:18\nrawExplode:true\nw 601\n",
+            false,
+            SemlType::Explode,
+        )
+        .expect("explode reads rawExplode");
+        // reuse is a pure timing calculation: simulator fields do nothing there.
+        let err = parse("ncobs:2\nrepeat:10\nw 601\n", false, SemlType::Reuse)
             .map(|_| ())
             .unwrap_err();
-        assert!(err.contains("未知符号"), "got: {err}");
+        assert!(err.contains("repeat:"), "got: {err}");
+        // matrix spot checks
+        assert!(field_applies("dance", SemlType::Refresh));
+        assert!(!field_applies("dance", SemlType::Survive));
+        assert!(!field_applies("protect", SemlType::Refresh));
+        assert!(field_applies("protect", SemlType::Pogo));
+        assert!(!field_applies("cobDelay", SemlType::Pogo));
+        assert!(!field_applies("std", SemlType::Pogo));
+        assert!(!field_applies("avzTime", SemlType::Reuse));
+    }
+
+    #[test]
+    fn pogo_takes_one_wave() {
+        rust_i18n::set_locale("zh");
+        let err = parse("scene:PE\nw 0 1200~1800\nw 601\n", false, SemlType::Pogo)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("只使用一波"), "got: {err}");
+        parse("scene:PE\nw 0 1200~1800\n", false, SemlType::Pogo).expect("one wave ok");
     }
 
     #[test]
@@ -1508,22 +1615,18 @@ C_POS 446 1256 9 choose:3 waves:1,5
         // No colon in the symbol => treated as a malformed action, not a header.
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
         let text = "scene:PE\nZ 1 2 3\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false, WaveNumbering::Contiguous)
-            .map(|_| ())
-            .unwrap_err();
+        let err = parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err();
         assert!(err.contains("未知符号"), "got: {err}");
     }
 
     fn fodder_action(text: &str) -> serde_json::Value {
-        let parsed = parse(text, false, WaveNumbering::Contiguous).expect("parse ok");
+        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
         serde_json::to_value(&parsed.config.waves[0].actions[0]).unwrap()
     }
 
     fn parse_err(text: &str) -> String {
         rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        parse(text, false, WaveNumbering::Contiguous)
-            .map(|_| ())
-            .unwrap_err()
+        parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err()
     }
 
     #[test]
@@ -1610,17 +1713,13 @@ C_POS 446 1256 9 choose:3 waves:1,5
         let parsed = parse(
             "scene:PE\nrows:152\nw 601\nP 300 2 9\n",
             false,
-            WaveNumbering::Contiguous,
+            SemlType::Pos,
         )
         .expect("parse ok");
         assert_eq!(parsed.params.rows, Some(vec![1, 5, 2]));
 
-        let parsed = parse(
-            "scene:PE\nrows:16\nw 601\n",
-            false,
-            WaveNumbering::Contiguous,
-        )
-        .expect("row 6 allowed in pool scenes");
+        let parsed = parse("scene:PE\nrows:16\nw 601\n", false, SemlType::Pos)
+            .expect("row 6 allowed in pool scenes");
         assert_eq!(parsed.params.rows, Some(vec![1, 6]));
 
         let err = parse_err("scene:DE\nrows:16\nw 601\n");
@@ -1698,9 +1797,7 @@ C_POS 446 1256 9 choose:3 waves:1,5
         rust_i18n::set_locale("zh");
         for p in ["18abc", "18’", "1"] {
             let text = format!("scene:PE\nprotect:{p}\nw 601\n");
-            let err = parse(&text, false, WaveNumbering::Contiguous)
-                .map(|_| ())
-                .unwrap_err();
+            let err = parse(&text, false, SemlType::Pos).map(|_| ()).unwrap_err();
             assert!(err.contains("保护位置为两位数字"), "{p}: {err}");
         }
     }
@@ -1710,7 +1807,7 @@ C_POS 446 1256 9 choose:3 waves:1,5
         rust_i18n::set_locale("zh");
         for h in ["ban:报", "require:报"] {
             let text = format!("scene:PE\n{h}\nw 601\n");
-            let err = parse(&text, false, WaveNumbering::Permissive)
+            let err = parse(&text, false, SemlType::Refresh)
                 .map(|_| ())
                 .unwrap_err();
             assert!(err.contains("无法指定此僵尸类型"), "{h}: {err}");
