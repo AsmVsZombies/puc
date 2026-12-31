@@ -37,9 +37,9 @@ enum Command {
         /// 指令字符串，例如 "pe; wave 1 400 800; delay 8.8"
         command: String,
     },
-    /// 落点计算器：给定开火时机，对每种僵尸类型计算收上/本/下行的落点列范围
+    /// 落点计算器：给定爆炸生效时机，对每种僵尸类型计算收上/本/下行的落点列范围
     Coord {
-        /// 开火时机 (cs)
+        /// 炮或毁灭菇的爆炸生效时机 (cs)
         time: i32,
         #[arg(long, value_enum, default_value_t = Wave::Normal)]
         wave: Wave,
@@ -57,7 +57,7 @@ enum Command {
         #[arg(long)]
         zombies: Option<String>,
     },
-    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的开火时机窗口。
+    /// 时机计算器：给定固定炮/核落点，计算可全收各行僵尸的爆炸生效时机窗口。
     Time {
         #[arg(value_enum)]
         scene: SceneArg,

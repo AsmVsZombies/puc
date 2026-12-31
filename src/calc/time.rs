@@ -1,5 +1,5 @@
 //! `puc time` — 时机计算器 (timing calculator). Inverse of coord: given a fixed cob/doom
-//! placement (scene, kind, row, col), report for each hittable row the firing-time window
+//! placement (scene, kind, row, col), report for each hittable row the explosion-time window
 //! during which the cob collects each zombie variant in that row.
 
 use super::{median, wave_lookup, ExplodeKind, SceneArg, Wave};

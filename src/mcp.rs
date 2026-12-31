@@ -70,7 +70,7 @@ struct InterceptParams {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct CoordParams {
-    /// 开火时机，单位厘秒（>= 0）。
+    /// 炮或毁灭菇的爆炸生效时机，单位厘秒（>= 0）。
     time: i32,
     /// 波类型："normal" 或 "flag"。默认 "normal"。
     #[serde(default)]
@@ -193,7 +193,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_coord",
-        description = "落点计算器：给定开火时机，对每种僵尸类型计算收上/本/下行的落点列范围。"
+        description = "落点计算器：给定爆炸生效时机，对每种僵尸类型计算收上/本/下行的落点列范围。"
     )]
     fn puc_coord(&self, Parameters(p): Parameters<CoordParams>) -> CallToolResult {
         let wave = match opt_enum::<Wave>(p.wave.as_deref(), Wave::Normal, "wave") {
@@ -228,7 +228,7 @@ impl PucServer {
 
     #[tool(
         name = "puc_time",
-        description = "时机计算器：给定固定炮/核落点（scene、kind、row、col），计算可全收各行僵尸的开火时机窗口。"
+        description = "时机计算器：给定固定炮/核落点（scene、kind、row、col），计算可全收各行僵尸的爆炸生效时机窗口。"
     )]
     fn puc_time(&self, Parameters(p): Parameters<TimeParams>) -> CallToolResult {
         let scene = match req_enum::<SceneArg>(&p.scene, "scene") {

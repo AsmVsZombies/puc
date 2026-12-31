@@ -64,7 +64,7 @@ pub struct ZombieData {
     pub min_cs_normal: Option<i32>, // earliest valid lookup cs, normal wave
     pub min_cs_flag: Option<i32>,   // earliest valid lookup cs, flag wave
     pub coord_h: i32,               // 僵尸h (vertical render offset used by landing geometry)
-    pub flag_offset: i32,           // +x added in flag wave (0 if a dedicated *_flag column exists)
+    pub flag_offset: i32,           // +x in flag wave (0: own *_flag column, or spawn x re-rolled)
 }
 
 pub struct PosDistribution {

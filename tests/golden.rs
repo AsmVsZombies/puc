@@ -144,6 +144,31 @@ fn coord_roof_doom_lists_integer_columns() {
 }
 
 #[test]
+fn flag_wave_offset_follows_spawn_rules() {
+    let rows = |wave: &str, zombies: &str| -> Vec<String> {
+        run(&[
+            "time",
+            "pe",
+            "cob",
+            "2",
+            "9",
+            "--wave",
+            wave,
+            "--zombies",
+            zombies,
+        ])
+        .lines()
+        .filter(|l| !l.contains("wave="))
+        .map(str::to_owned)
+        .collect()
+    };
+    // These types re-roll their spawn x after the flag-wave +40.
+    let reset = "pole,zomboni,catapult,gargantuar";
+    assert_eq!(rows("normal", reset), rows("flag", reset));
+    assert_ne!(rows("normal", "regular"), rows("flag", "regular"));
+}
+
+#[test]
 fn time_back_matches_sheet() {
     let o = run(&[
         "time",
