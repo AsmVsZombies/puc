@@ -150,9 +150,14 @@ fn reverse_lookup_includes_the_throwing_gargantuar() {
         (lo.parse::<f32>().unwrap(), hi.parse::<f32>().unwrap())
     };
     for scene in ["pe", "re"] {
-        let (lo, hi) = range(&query(&format!("{scene}; imp 700")), "imp_x=");
-        let back = query(&format!("{scene}; imp garg {lo},{hi}"));
-        let (left, right) = range(&back, "garg_x=");
-        assert!((left..=right).contains(&700.));
+        for x in [400.00003f32, 400.99997, 700., 854.] {
+            let (lo, hi) = range(&query(&format!("{scene}; imp {x}")), "imp_x=");
+            let back = query(&format!("{scene}; imp garg {},{}", lo as i32, hi as i32));
+            let (left, right) = range(&back, "garg_x=");
+            assert!((left..=right).contains(&x));
+            for endpoint in [left, right] {
+                query(&format!("{scene}; imp {endpoint}"));
+            }
+        }
     }
 }

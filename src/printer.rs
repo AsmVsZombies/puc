@@ -4,10 +4,6 @@ pub fn print_warning(msg: &str) {
     errln!("warning: {}", msg);
 }
 
-fn floor_3(v: f32) -> f32 {
-    (v * 1000.0).floor() / 1000.0
-}
-
 fn format_ice_cob(times: &game::IceAndCobTimes, min_max_garg_x: (f32, f32)) -> String {
     let ice = times
         .ice_times
@@ -17,11 +13,8 @@ fn format_ice_cob(times: &game::IceAndCobTimes, min_max_garg_x: (f32, f32)) -> S
         .join(",");
     let (lo, hi) = min_max_garg_x;
     format!(
-        "ice=[{}] cob={} garg_x=[{:.3},{:.3}]",
-        ice,
-        times.cob_time,
-        floor_3(lo),
-        floor_3(hi),
+        "ice=[{}] cob={} garg_x=[{},{}]",
+        ice, times.cob_time, lo, hi,
     )
 }
 
@@ -235,7 +228,7 @@ pub fn print_cob_col_lines(lines: &[CobLine]) {
 
 pub fn print_imp_x_for_garg(garg_x: f32, imp_x_rnd_0: f32, imp_x_rnd_100: f32) {
     outln!(
-        "imp garg_x={} imp_x={:.3}~{:.3}",
+        "imp garg_x={} imp_x={}~{}",
         garg_x,
         imp_x_rnd_0,
         imp_x_rnd_100
@@ -244,9 +237,9 @@ pub fn print_imp_x_for_garg(garg_x: f32, imp_x_rnd_0: f32, imp_x_rnd_100: f32) {
 
 pub fn print_garg_x_for_imp(imp_x_label: &str, min_garg_x: f32, max_garg_x: f32) {
     outln!(
-        "imp imp_x={} garg_x={:.3}~{:.3}",
+        "imp imp_x={} garg_x={}~{}",
         imp_x_label,
-        floor_3(min_garg_x),
-        floor_3(max_garg_x),
+        min_garg_x,
+        max_garg_x,
     );
 }

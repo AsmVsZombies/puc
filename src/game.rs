@@ -357,7 +357,7 @@ pub fn landing_xs(
         .copied()
         .filter(|row| relations.iter().all(|r| rows.contains(&(row + r.offset()))))
         .map(|row| {
-            if garg_x <= MIN_GARG_X {
+            if !(garg.dmg_range.0..=garg.dmg_range.1).contains(&x) {
                 return (
                     row,
                     matches!(mode, Landing::NoHit).then_some(MAX_HIT_COL_PIXEL),
@@ -929,6 +929,9 @@ mod tests {
         assert_eq!(landing(0., Landing::NoHit), None);
         assert_eq!(landing(MIN_GARG_X, Landing::Hit), None);
         assert_eq!(landing(MIN_GARG_X, Landing::NoHit), Some(MAX_HIT_COL_PIXEL));
+        assert!(landing(817.9, Landing::Hit).is_some());
+        assert_eq!(landing(818., Landing::Hit), None);
+        assert_eq!(landing(818., Landing::NoHit), Some(MAX_HIT_COL_PIXEL));
     }
 
     /// Regenerates src/imp_garg_tables.rs from `reachable_imp_landing_xs` over every f32 garg x in
