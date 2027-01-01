@@ -74,6 +74,24 @@ impl IceTimeline {
         (self.chill0 - t).max(from_ice).max(0)
     }
 
+    /// If the last ice before the activation may or may not still freeze the garg at it: the
+    /// still-frozen and the thawed timelines.
+    pub(super) fn split_at_activation(&self) -> Option<(IceTimeline, IceTimeline)> {
+        let (lo, hi) = self.freeze0;
+        (lo == 0 && hi > 0).then(|| {
+            (
+                IceTimeline {
+                    freeze0: (1, hi),
+                    ..self.clone()
+                },
+                IceTimeline {
+                    freeze0: (0, 0),
+                    ..self.clone()
+                },
+            )
+        })
+    }
+
     /// Ice ticks after activation.
     pub(super) fn post(&self) -> &[i32] {
         &self.post

@@ -70,15 +70,30 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         None => None,
     };
 
-    // Zomboni and digger of the new wave at the transition (both ignore ice while digging/driving).
-    let at = |key: &str| -> Result<(f32, f32), String> {
+    // Zomboni and digger of the new wave at the transition (both ignore ice while digging/driving),
+    // and whether the whole batch is inside the damage domain (the same test as coord's 全伤).
+    let at = |key: &str| -> Result<(f32, f32, bool), String> {
         let v = variants::select(Some(key))?[0];
         let (a, b) = positions::x_motion(v, Wave::Normal, &new_wave_ice, transition)
             .ok_or_else(|| t!("ipp_gone", zombie = key).to_string())?;
-        Ok((a as f32, b as f32))
+        let (a, b) = (a as f32, b as f32);
+        let full = v.dmg_range.0 as f32 <= a.trunc() && b.trunc() <= v.dmg_range.1 as f32;
+        Ok((a, b, full))
     };
-    let (car_fast, car_slow) = at("zomboni")?;
-    let (miner_fast, miner_slow) = at("digger")?;
+    let (car_fast, car_slow, car_full) = at("zomboni")?;
+    let (miner_fast, miner_slow, miner_full) = at("digger")?;
+    let both_full = car_full && miner_full;
+    let yard = |off| {
+        let (lo, hi) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, off);
+        if !both_full {
+            "—".to_string()
+        } else if lo > hi + 1e-9 {
+            fmt_ipp_range(lo, hi)
+        } else {
+            // Landing columns stay within the field, as in coord.
+            fmt_ipp_range(lo.max(0.0), hi.min(10.0))
+        }
+    };
 
     match virtual_landing {
         Some((wave_len, garg_x, virtual_cob)) => outln!(
@@ -92,25 +107,21 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         None => outln!("ipp transition={}", transition),
     }
 
-    let (b2l, b2h) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, BACK2);
-    let (b3l, b3h) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, BACK3);
-    let (f2l, f2h) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, FRONT2);
-    let (f3l, f3h) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, FRONT3);
     outln!(
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_back"),
         t!("ipp_two_rows"),
-        fmt_ipp_range(b2l, b2h),
+        yard(BACK2),
         t!("ipp_three_rows"),
-        fmt_ipp_range(b3l, b3h)
+        yard(BACK3)
     );
     outln!(
         "  {:<6} {:<2}={:<12} {:<2}={}",
         t!("ipp_front"),
         t!("ipp_two_rows"),
-        fmt_ipp_range(f2l, f2h),
+        yard(FRONT2),
         t!("ipp_three_rows"),
-        fmt_ipp_range(f3l, f3h)
+        yard(FRONT3)
     );
 
     // roof: single cob-landing column to hit zomboni at the row above/same/below, per cob col.
@@ -123,7 +134,13 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
     );
     let labels = ["1", "2", "3", "4", "5", "6", "7/8"];
     for i in 0..7 {
-        let col = |d: i32| fmt_col((car_fast.floor() as f64 - d as f64 + 7.0) / 80.0);
+        let col = |d: i32| {
+            if car_full {
+                fmt_col((car_fast.floor() as f64 - d as f64 + 7.0) / 80.0)
+            } else {
+                "—".to_string()
+            }
+        };
         outln!(
             "  {:<6} {:<8} {:<8} {}",
             labels[i],

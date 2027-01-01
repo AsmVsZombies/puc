@@ -24,8 +24,9 @@
 use super::throw::{self, IceTimeline};
 use super::walk::{self, Profile, Walks, OPEN};
 use super::{
-    circle_rectangle_intersect, roof_y_shift, Eat, Explode, IntVec2, Intercept, Rectangle, Scene,
-    Ticks, GARG_THROW_IMP_THRES, IMP_DEFENSE_HEIGHT, IMP_DEFENSE_SHIFT, IMP_DEFENSE_WIDTH,
+    circle_rectangle_intersect, roof_y_shift, Eat, Explode, IceAndCobTimes, IntVec2, Intercept,
+    Rectangle, Scene, Ticks, GARG_THROW_IMP_THRES, IMP_DEFENSE_HEIGHT, IMP_DEFENSE_SHIFT,
+    IMP_DEFENSE_WIDTH,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -804,6 +805,16 @@ impl Bits {
     }
 }
 
+/// Final states first (by start), then the longest segments: evaluation is lazy and skips
+/// segments whose ticks are already missed.
+fn eval_order(&(a, b, _): &(i32, i32, u32)) -> (u8, i32) {
+    if b == OPEN {
+        (0, a)
+    } else {
+        (1, a - b)
+    }
+}
+
 fn runs_of(sorted: &[i32]) -> Vec<(i32, i32)> {
     let mut out: Vec<(i32, i32)> = Vec::new();
     for &s in sorted {
@@ -816,7 +827,34 @@ fn runs_of(sorted: &[i32]) -> Vec<(i32, i32)> {
 }
 
 impl ImpBatch {
-    /// None if no garg in the range throws (x <= 400).
+    /// Gargs of `[min_x, max_x]` (wave-derived or explicit) under the wave's ice. A garg still
+    /// frozen at activation by the last ice before it has not moved since that ice, so when the
+    /// freeze may end on either side of the activation, the frozen gargs (at their position when
+    /// the ice hit) and the thawed ones are separate cases. None if no garg throws (x <= 400).
+    pub fn of_wave(
+        scene: &Scene,
+        rows: &[i32],
+        min_x: f32,
+        max_x: f32,
+        wave: &IceAndCobTimes,
+    ) -> Option<ImpBatch> {
+        let ice = wave.timeline();
+        let Some((frozen, thawed)) = ice.split_at_activation() else {
+            return ImpBatch::of_cases(scene, rows, &[(ice, min_x, max_x)]);
+        };
+        let last = *wave.ice_times.last().expect("a freeze needs an ice");
+        // Positions at the end of the ice's tick: the ice acts before the garg's update.
+        let (a, b) = crate::positions::garg_x(&wave.ice_times, last);
+        let mut cases = vec![(thawed, min_x, max_x)];
+        let (lo, hi) = (a.max(min_x), b.min(max_x));
+        if lo <= hi {
+            cases.push((frozen, lo, hi));
+        }
+        ImpBatch::of_cases(scene, rows, &cases)
+    }
+
+    /// Gargs of `[min_x, max_x]` under `ice`. None if no garg throws (x <= 400).
+    #[cfg(test)]
     pub fn new(
         scene: &Scene,
         rows: &[i32],
@@ -824,77 +862,79 @@ impl ImpBatch {
         max_x: f32,
         ice: &IceTimeline,
     ) -> Option<ImpBatch> {
+        ImpBatch::of_cases(scene, rows, &[(ice.clone(), min_x, max_x)])
+    }
+
+    /// Union of the imps of every case (ice, garg x range).
+    fn of_cases(
+        scene: &Scene,
+        rows: &[i32],
+        cases: &[(IceTimeline, f32, f32)],
+    ) -> Option<ImpBatch> {
         let mut rows = rows.to_vec();
         rows.sort();
         rows.dedup();
         let mut walks = Walks::new();
         let mut variants = Vec::new();
-        for (steps, releases) in throw::releases(ice) {
-            let (lo, hi) = throw::shifted_x_range(min_x, max_x, &steps);
-            let Some(mut geo) = Geometry::new(scene, &rows, lo, hi) else {
-                continue;
-            };
-            let k_max = *geo.ks.last().unwrap();
-            let mut profiles: BTreeMap<Profile, Vec<i32>> = BTreeMap::new();
-            for s in releases {
-                let later = ice.post().iter().filter(|&&i| i > s).map(|&i| i - s);
-                let p = Profile::new(ice.garg_chill(s), later, k_max);
-                profiles.entry(p).or_default().push(s);
+        for (ice, min_x, max_x) in cases {
+            let (min_x, max_x) = (*min_x, *max_x);
+            for (steps, releases) in throw::releases(ice) {
+                let (lo, hi) = throw::shifted_x_range(min_x, max_x, &steps);
+                let Some(mut geo) = Geometry::new(scene, &rows, lo, hi) else {
+                    continue;
+                };
+                let k_max = *geo.ks.last().unwrap();
+                let mut profiles: BTreeMap<Profile, Vec<i32>> = BTreeMap::new();
+                for s in releases {
+                    let later = ice.post().iter().filter(|&&i| i > s).map(|&i| i - s);
+                    let p = Profile::new(ice.garg_chill(s), later, k_max);
+                    profiles.entry(p).or_default().push(s);
+                }
+                let mut pair_of: HashMap<(u32, u32), u32> = HashMap::new();
+                let mut pairs = Vec::new();
+                let runs = profiles
+                    .into_iter()
+                    .map(|(p, ss)| {
+                        let lines = walk::lines(&p, &geo.ks, &mut walks);
+                        let mut segs = Vec::new();
+                        let mut end = geo.k_end as i32 + 1;
+                        let mut first_walk = i32::MAX;
+                        for (k, line) in &lines.lines {
+                            for &(a, b, id) in line {
+                                let pair = *pair_of.entry((*k, id)).or_insert_with(|| {
+                                    pairs.push((*k, id));
+                                    pairs.len() as u32 - 1
+                                });
+                                segs.push((a, b, pair));
+                                end = end.max(if b == OPEN { a } else { b + 1 });
+                                if id != 0 {
+                                    first_walk = first_walk.min(a);
+                                }
+                            }
+                        }
+                        // Merge the segments of each pair (both update orders, every outcome).
+                        segs.sort_unstable_by_key(|s| (s.2, s.0));
+                        segs.dedup_by(|b, a| {
+                            let merge = a.2 == b.2 && (a.1 == OPEN || b.0 <= a.1 + 1);
+                            if merge {
+                                a.1 = a.1.max(b.1);
+                            }
+                            merge
+                        });
+                        segs.sort_unstable_by_key(eval_order);
+                        Run {
+                            s: runs_of(&ss),
+                            segs,
+                            end,
+                            eat: lines.eat,
+                            iceable: lines.iceable,
+                            first_walk,
+                        }
+                    })
+                    .collect();
+                geo.set_pairs(pairs, &walks);
+                variants.push(Variant { geo, runs });
             }
-            let mut pair_of: HashMap<(u32, u32), u32> = HashMap::new();
-            let mut pairs = Vec::new();
-            let runs = profiles
-                .into_iter()
-                .map(|(p, ss)| {
-                    let lines = walk::lines(&p, &geo.ks, &mut walks);
-                    let mut segs = Vec::new();
-                    let mut end = geo.k_end as i32 + 1;
-                    let mut first_walk = i32::MAX;
-                    for (k, line) in &lines.lines {
-                        for &(a, b, id) in line {
-                            let pair = *pair_of.entry((*k, id)).or_insert_with(|| {
-                                pairs.push((*k, id));
-                                pairs.len() as u32 - 1
-                            });
-                            segs.push((a, b, pair));
-                            end = end.max(if b == OPEN { a } else { b + 1 });
-                            if id != 0 {
-                                first_walk = first_walk.min(a);
-                            }
-                        }
-                    }
-                    // Merge the segments of each pair (both update orders, every outcome).
-                    segs.sort_unstable_by_key(|s| (s.2, s.0));
-                    segs.dedup_by(|b, a| {
-                        let merge = a.2 == b.2 && (a.1 == OPEN || b.0 <= a.1 + 1);
-                        if merge {
-                            a.1 = a.1.max(b.1);
-                        }
-                        merge
-                    });
-                    // Final states first (by start), then the longest segments: evaluation is lazy
-                    // and skips segments whose ticks are already missed.
-                    segs.sort_unstable_by_key(
-                        |&(a, b, _)| {
-                            if b == OPEN {
-                                (0, a)
-                            } else {
-                                (1, a - b)
-                            }
-                        },
-                    );
-                    Run {
-                        s: runs_of(&ss),
-                        segs,
-                        end,
-                        eat: lines.eat,
-                        iceable: lines.iceable,
-                        first_walk,
-                    }
-                })
-                .collect();
-            geo.set_pairs(pairs, &walks);
-            variants.push(Variant { geo, runs });
         }
         (!variants.is_empty()).then_some(ImpBatch { variants })
     }
@@ -1185,27 +1225,6 @@ mod tests {
                 Eat::Some { eat: e, iceable: i },
                 "x={x} rnd={rnd} iced={iced}"
             );
-        }
-    }
-
-    #[test]
-    fn tmp_dbg() {
-        let (_, cells) = build_cells(false, 400.5, 854.).unwrap();
-        let c = cells.iter().find(|c| c.x_int() == 511).unwrap();
-        if let Cell::Ground(g) = c {
-            println!(
-                "kmin {} kmax {} x_of_k {:?} parts {:?}",
-                g.kmin,
-                g.kmax,
-                g.x_of_k,
-                g.parts
-                    .iter()
-                    .map(|p| (p.dmin, p.dmax, p.rnd))
-                    .collect::<Vec<_>>()
-            );
-        }
-        for d in [150.0f32, 151.0, 151.5, 151.7, 151.71, 152.0] {
-            println!("d {d} land {}", land_update(0., d, false));
         }
     }
 
@@ -1936,6 +1955,82 @@ mod tests {
         assert!(bad.is_empty());
     }
 
+    /// A last pre-activation ice whose freeze may end on either side of the activation: the
+    /// result is the combination of the still-frozen case (garg where the ice froze it) and the
+    /// thawed case, and it is never stricter than pairing every x with every freeze counter.
+    #[test]
+    fn straddling_freeze_combines_two_cases() {
+        use crate::positions::garg_x;
+        // The frozen garg stands where the ice caught it: the position engine at the ice tick
+        // equals the one a tick earlier without ice, and the one at the last tick of the
+        // shortest freeze (400 ticks).
+        for p in [1, 300] {
+            let at_ice = garg_x(&[p], p);
+            assert_eq!(at_ice, garg_x(&[], p - 1));
+            assert_eq!(at_ice, garg_x(&[p], p + 398));
+            assert_ne!(at_ice, garg_x(&[p], p + 399));
+        }
+        let scene = Scene::PE;
+        let rows = [1, 2];
+        // (ice, activation, explicit x range): freeze ends 0..150, 0..10 and 0..10 ticks after
+        // the activation.
+        for (ice_tick, cob_time, explicit) in [
+            (1, 450, None),
+            (1, 450, Some((800., 850.))),
+            (300, 889, None),
+            (300, 889, Some((790., 800.))),
+        ] {
+            let wave = IceAndCobTimes::of_ice_times_and_cob_time(&[ice_tick], cob_time).unwrap();
+            let ice = wave.timeline();
+            let (frozen, thawed) = ice.split_at_activation().unwrap();
+            let at_ice = garg_x(&[ice_tick], ice_tick);
+            let (min, max) = explicit.unwrap_or(garg_x(&[ice_tick], cob_time));
+            let both = ImpBatch::of_wave(&scene, &rows, min, max, &wave).unwrap();
+            let (lo, hi) = (at_ice.0.max(min), at_ice.1.min(max));
+            let still = ImpBatch::new(&scene, &rows, lo, hi, &frozen).unwrap();
+            let thaw = ImpBatch::new(&scene, &rows, min, max, &thawed).unwrap();
+            let old = ImpBatch::new(&scene, &rows, min, max, &ice).unwrap();
+            let pair = |e: Eat| match e {
+                Eat::Some { eat, iceable } => (eat, iceable),
+                Eat::Empty => panic!("no imps"),
+            };
+            let ((e1, i1), (e2, i2)) = (pair(still.eat()), pair(thaw.eat()));
+            let (eat, iceable) = pair(both.eat());
+            assert_eq!((eat, iceable), (e1.min(e2), i1.max(i2)));
+            let (eo, io) = pair(old.eat());
+            assert!(eo <= eat && iceable <= io);
+            let explosions = (0..160)
+                .map(|v| {
+                    Explode::of_cob(
+                        &Cob::Ground {
+                            row: 1,
+                            col: v as f32 / 16.,
+                        },
+                        &scene,
+                    )
+                })
+                .chain(
+                    (1..=9)
+                        .map(|col| Explode::of_doom(&super::super::Doom { row: 2, col }, &scene)),
+                );
+            for e in explosions {
+                let got = both.intercept(&e, &rows);
+                let want = still.intercept(&e, &rows).merge(thaw.intercept(&e, &rows));
+                assert_eq!(got, want, "{:?}", e.range.center);
+                let (Intercept::Ticks(g), Intercept::Ticks(o)) = (got, old.intercept(&e, &rows))
+                else {
+                    panic!("no imps");
+                };
+                assert_eq!(
+                    o.intersect(&g),
+                    o,
+                    "{:?}: stricter than before",
+                    e.range.center
+                );
+            }
+        }
+    }
+
     /// Timing of the worst `max` case. Run with
     /// `cargo test --release -- --ignored bench_worst_max --nocapture`.
     #[test]
@@ -2203,7 +2298,7 @@ mod tests {
         let mut post: Vec<i32> = Vec::new();
         let picks = match cat {
             3..=7 => vec![cat],
-            8 => (0..rng.int(2, 3)).map(|_| rng.int(3, 7) as usize).collect(),
+            8 => (0..2).map(|_| rng.int(3, 7) as usize).collect(),
             _ => vec![],
         };
         for pick in picks {

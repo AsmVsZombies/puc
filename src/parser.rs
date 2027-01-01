@@ -109,7 +109,7 @@ fn imp_batch(
         }
         game::GargXRange::Ok { min, max } => (min, max),
     };
-    game::ImpBatch::new(scene, garg_rows, min, max, &ice.timeline()).ok_or(())
+    game::ImpBatch::of_wave(scene, garg_rows, min, max, ice).ok_or(())
 }
 
 /// Cobs of one result line, each with the garg rows it targets.

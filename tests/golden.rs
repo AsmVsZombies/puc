@@ -326,6 +326,20 @@ fn ipp_empty_interval_keeps_endpoints() {
     let o = run(&["ipp", "700", "--wave-len", "601"]);
     assert!(o.contains("—("), "{o}");
 }
+
+#[test]
+fn ipp_requires_damage_domain() {
+    // The slowest digger enters its damage domain (x <= 750) at 104, as time's digger windows do.
+    let early = run(&["ipp", "103"]);
+    assert!(!early.contains('~'), "{early}");
+    let ready = run(&["ipp", "104"]);
+    // 后院收两行 8.6625~11.35 before the landing column is clamped to the field.
+    assert!(ready.contains("8.6625~10"), "{ready}");
+    // The slowest zomboni (spawned at 809) is fully damageable (x <= 800) from 33; before that
+    // the roof columns, which only need the zomboni, are empty too.
+    let o = run(&["ipp", "32"]);
+    assert!(o.lines().skip(4).all(|l| l.matches('—').count() == 3), "{o}");
+}
 #[test]
 fn time_back_matches_sheet() {
     let o = run(&[
