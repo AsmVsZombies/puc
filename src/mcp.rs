@@ -28,13 +28,14 @@ const INSTRUCTIONS: &str = "植物大战僵尸终极计算器 —— 玉米炮/�
     热过渡落点计算、SEML 场景模拟器，以及有状态的拦截指令解释器。时间单位为厘秒 (cs)；列以炮为基准\
     （x 列灰烬 = x+0.0875列炮）。核武时机一律为生效时刻（种植阶段，看到上一刻末的僵尸位置）。工具输出纯文本；失败通过 isError 返回并附带诊断信息。完整语法参考以\
     资源形式暴露：读取 puc://docs/intercept 获取 puc_intercept 指令语法，读取 puc://docs/seml \
-    获取 SEML 语法，读取 puc://docs/intercept-assumptions 获取拦截计算的简化假设，读取 \
-    puc://docs/conventions 获取行称呼（收上行/收两行等）、时间基准与几何约定。";
+    获取 SEML 语法，读取 \
+    puc://docs/conventions 获取行称呼（收上行/收两行等）、时间基准与几何约定，读取 puc://docs/examples \
+    获取用各计算器求解常见问题的示例。";
 
 const INTERCEPT_URI: &str = "puc://docs/intercept";
 const SEML_URI: &str = "puc://docs/seml";
-const ASSUMPTIONS_URI: &str = "puc://docs/intercept-assumptions";
 const CONVENTIONS_URI: &str = "puc://docs/conventions";
+const EXAMPLES_URI: &str = "puc://docs/examples";
 
 /// Run the MCP stdio server, blocking until the client disconnects.
 pub fn serve() -> Result<(), String> {
@@ -401,16 +402,18 @@ impl ServerHandler for PucServer {
                 )
                 .with_mime_type("text/markdown")
                 .no_annotation(),
-            RawResource::new(ASSUMPTIONS_URI, "intercept-assumptions")
-                .with_title("拦截计算的简化假设")
-                .with_description("puc_intercept 与原版游戏相比的简化假设及其影响范围。")
-                .with_mime_type("text/markdown")
-                .no_annotation(),
             RawResource::new(CONVENTIONS_URI, "conventions")
                 .with_title("术语与约定")
                 .with_description(
                     "各计算器共用的行称呼（收上行/收两行/拦三行等）、时间基准（炮等效与 AvZ）、\
                      灰烬与炮的落点换算及相关游戏机制。",
+                )
+                .with_mime_type("text/markdown")
+                .no_annotation(),
+            RawResource::new(EXAMPLES_URI, "examples")
+                .with_title("求解示例")
+                .with_description(
+                    "用各计算器求解跳跳、屋顶 PDD、减速 PD、热过渡、I3PD 等问题的设定与最简解法。",
                 )
                 .with_mime_type("text/markdown")
                 .no_annotation(),
@@ -425,8 +428,8 @@ impl ServerHandler for PucServer {
         let text = match request.uri.as_str() {
             INTERCEPT_URI => crate::docs::INTERCEPT,
             SEML_URI => crate::docs::SEML,
-            ASSUMPTIONS_URI => crate::docs::INTERCEPT_ASSUMPTIONS,
             CONVENTIONS_URI => crate::docs::CONVENTIONS,
+            EXAMPLES_URI => crate::docs::EXAMPLES,
             other => {
                 return Err(ErrorData::resource_not_found(
                     format!("unknown resource: {other}"),

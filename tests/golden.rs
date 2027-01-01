@@ -65,12 +65,12 @@ fn docs_are_embedded() {
         include_str!("../doc/intercept.md")
     );
     assert_eq!(
-        run(&["docs", "intercept-assumptions"]),
-        include_str!("../doc/intercept-assumptions.md")
-    );
-    assert_eq!(
         run(&["docs", "conventions"]),
         include_str!("../doc/conventions.md")
+    );
+    assert_eq!(
+        run(&["docs", "examples"]),
+        include_str!("../doc/examples.md")
     );
 }
 

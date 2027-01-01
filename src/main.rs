@@ -35,7 +35,7 @@ enum DocTopic {
     Conventions,
     Seml,
     Intercept,
-    InterceptAssumptions,
+    Examples,
 }
 
 #[derive(Subcommand)]
@@ -238,8 +238,8 @@ fn run_calc(command: Command) -> Result<(), String> {
                     DocTopic::Conventions => puc::docs::CONVENTIONS,
                     DocTopic::Seml => puc::docs::SEML,
                     DocTopic::Intercept => puc::docs::INTERCEPT,
-                    DocTopic::InterceptAssumptions => puc::docs::INTERCEPT_ASSUMPTIONS,
-                }
+        DocTopic::Examples => puc::docs::EXAMPLES,
+                            }
             );
             Ok(())
         }

@@ -5,6 +5,7 @@
 采用的时间单位为 cs；炮的时机两种时间基准相同，冰与核的时机为 AvZ 生效时刻（`seml` 子命令仍以 `avzTime` 字段为准）；列单位为格（1 格 = 80 px），以炮落点为基准。
 行以爆炸物为主语称呼（收上行 / 收本行 / 收下行；两行 = 本行 + 下行，三行 = 上行 + 本行 + 下行）。
 术语与约定见 `puc docs conventions`、`puc://docs/conventions` 或 [doc/conventions.md](doc/conventions.md)。
+求解示例见 `puc docs examples`、`puc://docs/examples` 或 [doc/examples.md](doc/examples.md)。
 
 ## 构建与使用
 
@@ -34,8 +35,7 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 # delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=446
 ```
 
-完整语法：`puc docs intercept`、`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
-与原版游戏相比的简化假设：`puc docs intercept-assumptions`、`puc://docs/intercept-assumptions` 或 [doc/intercept-assumptions.md](doc/intercept-assumptions.md)。
+完整语法与模型的简化：`puc docs intercept`、`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
 
 ### `puc coord`: 落点计算器
 
@@ -50,7 +50,7 @@ puc coord <时间> [--wave normal|flag] [--scene de|pe|re] [--kind cob|doom]
 
 旗帜波僵尸的出生 x 比普通波大 40；撑杆、冰车、投篮、巨人例外（与普通波相同）。
 
-`--ice` 为冰的 AvZ 生效时刻（本波时钟，≥0 且递增，可多次；不能与 `--x` 同用）。坐标由内置模型实时计算（不再查表），规则见 `puc docs conventions` 的「位置模型」。
+`--ice` 为冰的 AvZ 生效时刻（本波时钟，≥0 且递增，可多次；不能与 `--x` 同用）。坐标极值的含义与冰的规则见 `puc docs conventions` 的「坐标极值」「游戏机制」。
 
 ### `puc time`: 时机计算器
 
@@ -109,7 +109,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 输出编译进 puc 的 Markdown 文档，不依赖网络或源码目录。
 
 ```sh
-puc docs <conventions|seml|intercept|intercept-assumptions>
+puc docs <conventions|seml|intercept|examples>
 ```
 
 ### `puc mcp-server`: MCP 服务端
