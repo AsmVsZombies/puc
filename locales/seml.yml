@@ -110,6 +110,9 @@ seml_invalid_initial_spawn:
 seml_imp_needs_garg:
   en: "to track thrown imps, include garg or giga in types"
   zh: "观察抛出的小鬼时，types 需同时包含白眼（白）或红眼（红）"
+seml_backup_needs_dancer:
+  en: "to track summoned backup dancers, include danc in types"
+  zh: "观察伴舞时，types 需同时包含舞王（舞）"
 seml_dup_zombie:
   en: "duplicate zombie type"
   zh: "僵尸类型重复"
@@ -167,13 +170,13 @@ seml_remove_extra_args:
   zh: "请删去多余的参数"
 seml_cob_tail_roof_only:
   en: "cob tail column can only be specified for the roof scene"
-  zh: "只有屋顶场合可以指定炮尾列"
+  zh: "只有屋顶场地可以指定炮尾列"
 seml_cob_tail_range:
   en: "cob tail column should be an integer in 1~8"
   zh: "炮尾列应为 1~8 内的整数"
 seml_roof_need_col:
   en: "please provide the landing column for the roof scene"
-  zh: "屋顶场合请提供落点列"
+  zh: "屋顶场地请提供落点列"
 seml_landing_col_range:
   en: "landing column must be between 0 and %{max}"
   zh: "落点列应为 0~%{max} 内的数字"
@@ -283,7 +286,7 @@ seml_read_file_failed:
   zh: "无法读取文件 %{file}: %{err}"
 seml_serialize_failed:
   en: "failed to serialize scenario: %{err}"
-  zh: "序列化场景失败: %{err}"
+  zh: "序列化 SEML 方案失败: %{err}"
 seml_parse_result_failed:
   en: "failed to parse simulation result: %{err}"
   zh: "解析模拟结果失败: %{err}"

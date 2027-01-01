@@ -474,7 +474,7 @@ fn parse_zombie_type_arg(
     let position_test = field == "types";
     let allowed = |ty: i32| {
         if position_test {
-            ty == zombie::IMP || zombie::ALL_TYPES.contains(&ty)
+            matches!(ty, zombie::IMP | zombie::BACKUP_DANCER) || zombie::ALL_TYPES.contains(&ty)
         } else {
             zombie::ACCEPTABLE.contains(&ty)
         }
@@ -553,6 +553,9 @@ fn parse_zombie_type_arg(
         && !types.contains(&zombie::GIGA_GARGANTUAR)
     {
         return Err(e(line_num, &t!("seml_imp_needs_garg"), abbrs));
+    }
+    if types.contains(&zombie::BACKUP_DANCER) && !types.contains(&zombie::DANCING) {
+        return Err(e(line_num, &t!("seml_backup_needs_dancer"), abbrs));
     }
     Ok(types)
 }

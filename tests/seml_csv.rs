@@ -111,23 +111,23 @@ fn survival_and_hit_rates_agree_with_counts() {
 }
 
 #[test]
-fn pos_observes_only_imps_thrown_during_the_wave() {
-    // By the time the giants throw, they have already crossed the target.
+fn pos_counts_only_actual_summons_even_after_the_parent_crosses_the_target() {
     for target in ["", "targetPos:799\n"] {
-        let plan = format!("scene:NE\ntypes:白鬼\nrepeat:1\n{target}w1 900\nw2 900\nPP 250 25 9.9");
+        let plan =
+            format!("scene:PE\ntypes:白鬼舞伴\nrepeat:1\n{target}w1 100\nw2 1100\nPP 750 25 9.9");
         let rows = run("pos", &plan, Some("."));
         let i = rows
             .iter()
             .position(|r| !percentages(r).is_empty())
             .unwrap();
-        let rates = &rows[i];
-        let totals = &rows[i + 2];
-        assert!(rates[2].is_empty());
-        assert_eq!(totals[2].parse::<usize>().unwrap(), 0);
-        let giants = totals[3].parse::<usize>().unwrap();
-        let thrown = totals[4].parse::<usize>().unwrap();
-        assert!((1..=giants).contains(&thrown));
-        assert!(rows[i + 1][4].parse::<usize>().unwrap() > 0);
+        let total = |col: usize| rows[i + 2][col].parse::<usize>().unwrap();
+        for (early, late) in [(2, 6), (4, 8)] {
+            assert!(rows[i][early].is_empty());
+            assert_eq!(total(early), 0);
+            assert!(rows[i + 1][late].parse::<usize>().unwrap() > 0);
+        }
+        assert!(total(6) <= total(5)); // At most one imp per giant.
+        assert!(total(8) > total(7)); // Each dancer calls several backups.
     }
 }
 
