@@ -158,9 +158,9 @@ impl PucServer {
 
     #[tool(
         name = "puc_seml",
-        description = "解析 SEML 场景，运行模拟器或计算用炮复用时机。\
+        description = "解析 SEML，运行模拟器或计算用炮复用时机。\
             `smash` 按每只红眼计算砸率，同行的多个保护目标合并统计。\
-            `survive` 每波为场景允许的每种僵尸生成 5 只，报告受击率和受击、未受击两组的平均血量。\
+            `survive` 每波为场地允许的每种僵尸生成 5 只，报告受击率和受击、未受击两组的平均血量。\
             死亡或受创 ≥ `hitThres`（默认 1800）即为受击。\
             `reuse` 只计算复用时机，不运行模拟器。\
             `content`（内联 SEML）与 `file`（路径）二选一，\
@@ -217,9 +217,7 @@ impl ServerHandler for PucServer {
                 .no_annotation(),
             RawResource::new(SEML_URI, "seml-grammar")
                 .with_title("SEML 语法")
-                .with_description(
-                    "puc_seml 的 SEML 场景描述语法：测试参数、波长、用炮 / 用垫 / 用卡操作。",
-                )
+                .with_description("puc_seml 的 SEML 语法：测试参数、波长、用炮 / 用垫 / 用卡操作。")
                 .with_mime_type("text/markdown")
                 .no_annotation(),
             RawResource::new(CONVENTIONS_URI, "conventions")

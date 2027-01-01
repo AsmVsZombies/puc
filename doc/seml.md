@@ -48,7 +48,7 @@ CSV 中，`pos` 的整数坐标向零取整，`targetPos:` 模式给出最早和
 | 参数 | 适用测试 | 说明 |
 | --- | --- | --- |
 | `scene:` | 全部 | 场地 `DE` / `NE` / `PE` / `FE` / `RE` / `ME`（大小写均可），必填（`reuse` 除外） |
-| `protect:` | pos smash explode pogo survive | 保护位写行列两位数。`18` 指第 1 行占第 7、8 列的炮，`18'` 指第 1 行第 8 列的普通植物。`smash` / `explode` 必填，`pogo` 只用列 |
+| `protect:` | pos smash explode pogo survive | 保护位写行列两位数。`18` 指第 1 行占第 7、8 列的炮，`18'` 指第 1 行第 8 列的普通植物。`smash` / `explode` 必填，`pogo` 中的行信息会被忽略 |
 | `repeat:` | 除 reuse | 模拟次数 |
 | `avzTime:` | 除 reuse | `true` 时冰与 `A` / `J` / `N` / `a` / `W`（含 `*_NUM`）使用 AvZ 时间基准（预判冰为 `1`），炮、垫材、大蒜不变；默认 `false` |
 | `std:` | pos smash explode refresh survive | 输出估计值 ± 一倍标准误（explode 仅 CSV），默认 `false`。边界值见下文 |
@@ -56,17 +56,18 @@ CSV 中，`pos` 的整数坐标向零取整，`targetPos:` 模式给出最早和
 | `huge:` | pos refresh survive | 旗帜波（按游戏的旗帜波出生规则） |
 | `types:` `rows:` `targetPos:` | pos | 见下 |
 | `rawExplode:` | explode | `true` 时瞬伤直接统计实际爆炸，不对开盒时机取平均（见下文），默认 `false` |
-| `require:` `ban:` `activate:` `dance:` `natural:` | refresh | 必出和禁出类型。`activate:true` 测未能刷新，默认测意外刷新。`dance:true` 开启舞步，`natural:true` 改均匀出怪为自然出怪 |
+| `require:` `ban:` `activate:` `dance:` `natural:` | refresh | 必出类型；禁出类型；激活 / 分离；dance cheat；自然 / 均匀出怪 |
 | `hitThres:` | survive | 受击伤害阈值，默认 1800 |
 | `ncobs:` `loop:` | reuse | 见「用炮复用」 |
 
-- `pos` 必填 `types:`，每种初始出怪各放 5 只。`types:白鬼`、`types:红鬼` 中的 `鬼` / `imp` 只观察巨人实际投出的小鬼。
+- `pos` 必填 `types:`，每种初始出怪各放 5 只。`types:白鬼`、`types:红鬼` 中的 `鬼` / `imp` 只观察巨人实际投出的小鬼，
+  `types:舞伴` 中的 `伴` / `back` 只观察舞王实际召唤的伴舞。未投出或未召唤时相应类型无样本。
   `targetPos:` 改测首次到达指定整数坐标的时刻。`rows:125` 只保留在 1、2、5 行出生的个体（蹦极按目标行），会影响智能选行和跨行操作。
 - `smash` 在可出红眼的保护行中等概率选行。同行保护多个植物只计一行，后院水路不参与抽样。
   按出生波汇总时，各行的砸中数除以本波红眼总数，合计为本波砸率。
   操作状态明细用该状态下的红眼数作分母。
 - `pogo`：只用第一个用冰时机，不执行用炮 / 用垫 / 用卡；屋顶需用一条用炮操作给出考虑的炮尾列。
-- `survive`：僵尸类型自动取「除召唤型（伴舞、小鬼）、鸭子、偷天换日外、且场景允许」的全部类型；受击定义为死亡
+- `survive`：僵尸类型自动取「除召唤型（伴舞、小鬼）、鸭子、偷天换日外、且场地允许」的全部类型；受击定义为死亡
   或受创 ≥ `hitThres`（受创 = 初始血 − 当前血，血量按 `本体 + 饰品1 + 饰品2×0.2 + 气球20` 计，于出生时取初始基线）。
 
 僵尸类型用中文单字或英文缩写，如 `红白`、`giga garg`。普 regu、旗 flag、报 news、雪 yeti、
@@ -85,7 +86,7 @@ CSV 中，`pos` 的整数坐标向零取整，`targetPos:` 模式给出最早和
 
 ### repeat 的选择
 
-可先用较小的 `repeat` 和 `std:true` 估计所需样本量。`pos` 的坐标、时刻极值和 `pogo` 的落点范围是抽样极值，标准误不衡量它们的精度。
+可先用默认值的 1/10 加 `std:true` 试跑，再据此放大。`pos` 的坐标、时刻极值和 `pogo` 的落点范围是抽样极值，标准误不衡量它们的精度。
 
 ## 波长
 

@@ -179,7 +179,7 @@ input_error_got:
 # ── puc coord ──────────────────────────────────────────────────────────
 coord_need_roof_tail:
   en: "roof scene needs --roof-tail (cob tail column)"
-  zh: "屋顶场合请用 --roof-tail 指定炮尾列"
+  zh: "屋顶场地请用 --roof-tail 指定炮尾列"
 coord_bad_roof_tail:
   en: "roof tail column must be 1..=8"
   zh: "炮尾列应为 1~8"
@@ -272,7 +272,7 @@ calc_bad_time:
   zh: "时间应≥0"
 calc_impossible_zombie:
   en: "%{zombie} cannot appear in the selected scene, wave or rows"
-  zh: "%{zombie} 无法在所选场景、波次或行中出现"
+  zh: "%{zombie} 无法在所选场地、波次或行中出现"
 calc_hypothetical_zombie:
   en: "%{zombie} requires custom coordinates in coord --x"
   zh: "%{zombie} 仅支持在 coord 中用 --x 指定坐标"
