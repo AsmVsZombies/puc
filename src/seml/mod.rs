@@ -159,16 +159,11 @@ pub fn run_text(
     if parsed.config.waves.is_empty() {
         return Err(t!("seml_wave_required", kind = kind.as_str()).to_string());
     }
-    if kind == SemlType::Pos && parsed.params.zombies.as_ref().is_none_or(Vec::is_empty) {
+    if kind == SemlType::Pos && parsed.params.zombies.is_none() {
         return Err(t!("seml_pos_types_required").to_string());
     }
     if matches!(kind, SemlType::Smash | SemlType::Explode)
-        && parsed
-            .config
-            .setting
-            .protect
-            .as_ref()
-            .is_none_or(|p| p.is_empty())
+        && parsed.config.setting.protect.is_none()
     {
         return Err(t!("seml_protect_required", kind = kind.as_str()).to_string());
     }

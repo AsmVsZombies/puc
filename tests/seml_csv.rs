@@ -200,7 +200,9 @@ fn explosion_damage_adds_up_in_both_modes() {
                 .filter(|s| !s.is_empty())
                 .map(|s| s.trim_matches(['[', ']']).parse().unwrap())
                 .collect();
-            let waves = 3; // w1~3, one column per wave for each measured quantity.
+            // Each of the six damage measures has one value per wave.
+            let waves = values.len() / 6;
+            assert!(waves > 0 && values.len() == 6 * waves);
             for w in 0..waves {
                 let [total, instant, bites, above, same, below] =
                     std::array::from_fn(|i| values[i * waves + w]);
