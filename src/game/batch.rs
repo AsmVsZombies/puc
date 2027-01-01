@@ -787,8 +787,9 @@ impl Bits {
 
     /// Sets ticks a..=b.
     fn set(&mut self, a: usize, b: usize) {
-        for w in a / 64..=b / 64 {
-            self.words[w] |= Bits::mask(a, b, w);
+        let first = a / 64;
+        for (i, word) in self.words[first..=b / 64].iter_mut().enumerate() {
+            *word |= Bits::mask(a, b, first + i);
         }
     }
 

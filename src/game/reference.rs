@@ -870,10 +870,12 @@ impl TickBits {
         if self.words.len() <= b / 64 {
             self.words.resize(b / 64 + 1, 0);
         }
-        for w in a / 64..=b / 64 {
-            let lo = a.saturating_sub(w * 64);
-            let hi = (b - w * 64).min(63);
-            self.words[w] |= (u64::MAX >> (63 - hi)) & (u64::MAX << lo);
+        let first = a / 64;
+        for (i, word) in self.words[first..=b / 64].iter_mut().enumerate() {
+            let base = (first + i) * 64;
+            let lo = a.saturating_sub(base);
+            let hi = (b - base).min(63);
+            *word |= (u64::MAX >> (63 - hi)) & (u64::MAX << lo);
         }
     }
 
