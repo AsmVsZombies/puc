@@ -51,8 +51,9 @@ fn reuse_schedules_in_absolute_time_even_when_a_shot_spills_over() {
 
 #[test]
 fn looping_reuse_matches_a_steady_cycle_of_an_expanded_schedule() {
-    // The 1900cs shot lands alongside the 100cs shot two cycles later.
-    let cycle = "w 900\nP 100 1 9\nP 1200 1 9\nP 1900 1 9\n";
+    // A water shot launches before the earlier landing. The 1900cs shot
+    // shares a launch tick with the 100cs shot two cycles later.
+    let cycle = "w 900\nP 100 1 9\nP 102 3 9\nP 1200 1 9\nP 1900 1 9\n";
     for count in [1, 8] {
         let looping = format!("ncobs:{count}\nloop:true\n{cycle}");
         let finite = format!("ncobs:{count}\n{}", cycle.repeat(12));
@@ -64,6 +65,36 @@ fn looping_reuse_matches_a_steady_cycle_of_an_expanded_schedule() {
             .collect();
         assert!(!reference.is_empty());
         assert_eq!(gaps(&run(Some(Reuse), &looping, true).unwrap()), reference);
+    }
+}
+
+#[test]
+fn reuse_counts_from_each_launch_even_in_a_mixed_pair() {
+    // The land shot is ready exactly at wave end. The water shot fired earlier.
+    let plan = "ncobs:2\nw 1700\nPP 400 23 9\nw 1802";
+    let remaining = |scene: &str| {
+        let report = run(Some(Reuse), &format!("{scene}{plan}"), true).unwrap();
+        report
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .skip(1)
+            .map(|s| s.parse::<i128>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let pool = remaining("scene:PE\n");
+    assert!(matches!(pool.as_slice(), [water, 0] if *water < 0));
+    assert_eq!(remaining(""), pool);
+    assert_eq!(remaining("scene:DE\n"), [0, 0]);
+}
+
+#[test]
+fn roof_cannons_are_unavailable_only_to_reuse() {
+    for scene in ["RE", "ME"] {
+        let plan = format!("scene:{scene}\nw 601\nP1 300 2 9");
+        assert!(run(Some(Reuse), &format!("ncobs:1\n{plan}"), false).is_err());
+        run(Some(Pos), &format!("types:红\nrepeat:1\n{plan}"), true).unwrap();
     }
 }
 
@@ -101,7 +132,9 @@ fn duplicate_booleans_are_rejected_in_either_order() {
 
 #[test]
 fn compact_reuse_only_lists_insufficient_recharge_intervals() {
-    let plan = "ncobs:1\nw 5000\nP 100 1 9\nP 200 1 9\nP 4500 1 9";
+    // The landings are 3475cs apart. Only the shot onto water fires too early.
+    let plan =
+        "scene:PE\nncobs:1\nw 2000\nP 400 2 9\nw 2000\nP 1875 3 9\nw 2000\nw 2000\nP 1350 2 9";
     let full = gaps(&run(Some(Reuse), plan, true).unwrap());
     let (result, report, _) = puc::capture(|| run_text(Some(Reuse), plan, true, true, None, None));
     result.unwrap();

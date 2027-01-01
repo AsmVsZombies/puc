@@ -95,7 +95,7 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
         line.starts_with("avzTime:") && arg_value(line).eq_ignore_ascii_case("true")
     });
 
-    parse_scene(&mut config, &lines)?;
+    parse_scene(&mut config, &lines, kind)?;
 
     for Line { line_num, line } in &lines {
         let line_num = *line_num;
@@ -217,8 +217,11 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
         }
     }
 
-    for wave in &mut config.waves {
-        wave.actions.sort_by_key(|a| a.time());
+    // Reuse sorts by launch time and keeps the input order for simultaneous shots.
+    if kind != SemlType::Reuse {
+        for wave in &mut config.waves {
+            wave.actions.sort_by_key(|a| a.time());
+        }
     }
 
     Ok(Parsed { config, params })
@@ -345,7 +348,7 @@ fn fmt_num(x: f64) -> String {
 
 // --- scene + settings -------------------------------------------------------
 
-fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
+fn parse_scene(config: &mut Config, lines: &[Line], kind: SemlType) -> R<()> {
     // Reuse can omit the scene. Simulation still requires original_scene.
     config.setting.scene = "FE".to_string();
     for Line { line_num, line } in lines {
@@ -360,6 +363,9 @@ fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
         let mapped = match upper.as_str() {
             "DE" | "NE" => "NE",
             "PE" | "FE" => "FE",
+            "RE" | "ME" if kind == SemlType::Reuse => {
+                return Err(e(*line_num, &t!("seml_reuse_no_roof"), scene));
+            }
             "RE" | "ME" => "ME",
             _ => {
                 return Err(e(

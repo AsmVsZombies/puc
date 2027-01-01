@@ -306,6 +306,9 @@ seml_type_conflict:
 seml_need_ncobs:
   en: "please provide the number of cobs (ncobs:N)"
   zh: "请提供炮数 (ncobs:N)"
+seml_reuse_no_roof:
+  en: "reuse does not support roof scenes"
+  zh: "用炮复用不支持屋顶场地"
 seml_no_cob_action:
   en: "no cob action found"
   zh: "未找到用炮操作"
