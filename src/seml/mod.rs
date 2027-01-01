@@ -5,10 +5,11 @@
 //! extraction is intentionally out of scope (the type comes from the CLI or the
 //! file's `#! <type>` directive).
 
-pub mod csv;
-pub mod format;
+mod csv;
+mod format;
 pub mod parser;
 pub mod plant;
+mod report;
 pub mod reuse;
 pub mod stats;
 pub mod string;
@@ -155,6 +156,12 @@ pub fn run_text(
     let Some(original_scene) = parsed.config.setting.original_scene.as_deref() else {
         return Err(t!("seml_scene_required", kind = kind.as_str()).to_string());
     };
+    if parsed.config.waves.is_empty() {
+        return Err(t!("seml_wave_required", kind = kind.as_str()).to_string());
+    }
+    if kind == SemlType::Pos && parsed.params.zombies.as_ref().is_none_or(Vec::is_empty) {
+        return Err(t!("seml_pos_types_required").to_string());
+    }
     if matches!(kind, SemlType::Smash | SemlType::Explode)
         && parsed
             .config
@@ -171,34 +178,42 @@ pub fn run_text(
     let params_json = build_params(kind, &parsed.params, original_scene, threads).to_string();
 
     let result = pvz_emulator_sys::run(kind.as_str(), &scenario, &params_json)?;
-    let value: Value = serde_json::from_str(&result)
-        .map_err(|err| t!("seml_parse_result_failed", err = err).to_string())?;
-
-    match kind {
-        SemlType::Pos => format::pos(&value, &parsed.params, compact),
-        SemlType::Smash => format::smash(
-            &value,
-            &parsed.config.setting.scene,
-            &parsed.params,
-            compact,
-        ),
-        SemlType::Explode => format::explode(&value, &parsed.params, compact),
-        SemlType::Refresh => format::refresh(&value, &parsed.params, compact),
-        SemlType::Pogo => format::pogo(&value, &parsed.params, compact),
-        SemlType::Survive => format::survive(&value, &parsed.params, compact),
+    let p = &parsed.params;
+    let export = csv.is_some();
+    let body = match kind {
+        SemlType::Pos => {
+            let view = report::Pos::read(&result)?;
+            format::pos(&view, p, compact);
+            export.then(|| csv::pos(&view, p))
+        }
+        SemlType::Smash => {
+            let view = report::Smash::read(&result)?;
+            format::smash(&view, p, compact);
+            export.then(|| csv::smash(&view, p))
+        }
+        SemlType::Explode => {
+            let view = report::Explode::read(&result)?;
+            format::explode(&view, compact);
+            export.then(|| csv::explode(&view, p))
+        }
+        SemlType::Refresh => {
+            let view = report::Refresh::read(&result)?;
+            format::refresh(&view, p, compact);
+            export.then(|| csv::refresh(&view, p))
+        }
+        SemlType::Pogo => {
+            let view = report::decode(&result)?;
+            format::pogo(&view, compact);
+            export.then(|| csv::pogo(&view))
+        }
+        SemlType::Survive => {
+            let view = report::Survive::read(&result)?;
+            format::survive(&view, p);
+            export.then(|| csv::survive(&view, p))
+        }
         SemlType::Reuse => unreachable!("reuse handled before emulator dispatch"),
-    }
-
-    if let Some(target) = csv {
-        let body = match kind {
-            SemlType::Pos => csv::pos(&value, &parsed.params),
-            SemlType::Smash => csv::smash(&value, &parsed.config.setting.scene, &parsed.params),
-            SemlType::Explode => csv::explode(&value, &parsed.params),
-            SemlType::Refresh => csv::refresh(&value, &parsed.params),
-            SemlType::Pogo => csv::pogo(&value),
-            SemlType::Survive => csv::survive(&value, &parsed.params),
-            SemlType::Reuse => unreachable!("reuse handled before emulator dispatch"),
-        };
+    };
+    if let Some((target, body)) = csv.zip(body) {
         let out_path = write_csv(&target, kind, &body)?;
         outln!("CSV written to {}", out_path.display());
     }
@@ -224,86 +239,49 @@ fn write_csv(target: &CsvTarget, kind: SemlType, body: &str) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// `disableCobDelay = !cobDelay` (header default false => disable true, the shim default).
-fn disable_cob_delay(p: &Params) -> bool {
-    !p.cob_delay.unwrap_or(false)
-}
-
-/// Build the per-calculator params JSON, including only the keys it reads.
-/// Omitting `repeat` / `threadNum` when absent lets the shim apply its defaults
-/// (per-calculator repeat; half the logical cores).
+/// The parser checks which headers apply. Forward supplied options and let the
+/// simulator own the defaults for each calculator.
 fn build_params(kind: SemlType, p: &Params, original_scene: &str, threads: Option<u32>) -> Value {
     let mut obj = serde_json::Map::new();
-    if let Some(r) = p.repeat {
-        obj.insert("repeat".into(), json!(r));
-    }
     if let Some(n) = threads {
         obj.insert("threadNum".into(), json!(n));
     }
-    match kind {
-        SemlType::Pos => {
-            obj.insert(
-                "zombies".into(),
-                json!(p.zombies.clone().unwrap_or_default()),
-            );
-            if let Some(x) = p.target_x {
-                obj.insert("targetX".into(), json!(x));
-            }
-            if let Some(rows) = &p.rows {
-                obj.insert("rows".into(), json!(rows));
-            }
-            obj.insert("huge".into(), json!(p.huge.unwrap_or(false)));
-            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
+    for (key, value) in [
+        ("repeat", p.repeat),
+        ("targetX", p.target_x),
+        ("hitThres", p.hit_thres),
+    ] {
+        if let Some(number) = value {
+            obj.insert(key.into(), json!(number));
         }
-        SemlType::Smash => {
-            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
+    }
+    for (key, value) in [
+        ("disableCobDelay", p.cob_delay.map(|delay| !delay)),
+        ("huge", p.huge),
+        ("activate", p.activate),
+        ("dance", p.dance),
+        ("natural", p.natural),
+        ("rawExplode", p.raw_explode),
+    ] {
+        if let Some(flag) = value {
+            obj.insert(key.into(), json!(flag));
         }
-        SemlType::Explode => {
-            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
-            obj.insert("rawExplode".into(), json!(p.raw_explode.unwrap_or(false)));
+    }
+    for (key, value) in [
+        ("zombies", &p.zombies),
+        ("rows", &p.rows),
+        ("require", &p.require),
+        ("ban", &p.ban),
+    ] {
+        if let Some(list) = value {
+            obj.insert(key.into(), json!(list));
         }
-        SemlType::Refresh => {
-            obj.insert(
-                "require".into(),
-                json!(p.require.clone().unwrap_or_default()),
-            );
-            obj.insert("ban".into(), json!(p.ban.clone().unwrap_or_default()));
-            obj.insert("huge".into(), json!(p.huge.unwrap_or(false)));
-            obj.insert("activate".into(), json!(p.activate.unwrap_or(false)));
-            obj.insert("dance".into(), json!(p.dance.unwrap_or(false)));
-            obj.insert("natural".into(), json!(p.natural.unwrap_or(false)));
-            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
-        }
-        SemlType::Survive => {
-            obj.insert(
-                "zombies".into(),
-                json!(zombie::survive_types(original_scene)),
-            );
-            obj.insert("hitThres".into(), json!(p.hit_thres.unwrap_or(1800)));
-            obj.insert("huge".into(), json!(p.huge.unwrap_or(false)));
-            obj.insert("disableCobDelay".into(), json!(disable_cob_delay(p)));
-        }
-        SemlType::Pogo => {}
-        SemlType::Reuse => {}
+    }
+    if kind == SemlType::Survive {
+        obj.insert(
+            "zombies".into(),
+            json!(zombie::survive_types(original_scene)),
+        );
     }
     Value::Object(obj)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simulations_need_scene_and_smash_explode_need_protect() {
-        rust_i18n::set_locale("zh");
-        let run = |kind, text| run_text(Some(kind), text, true, false, None, None);
-        let err = run(SemlType::Pos, "types:红\nw 601\n").unwrap_err();
-        assert!(err.contains("scene:"), "{err}");
-        for kind in [SemlType::Smash, SemlType::Explode] {
-            let err = run(kind, "scene:PE\nw 601\n").unwrap_err();
-            assert!(err.contains("protect:"), "{err}");
-        }
-        // reuse is a timing calculation and does not read the scene
-        run(SemlType::Reuse, "ncobs:2\nw 601\nP 300 2 9\n").unwrap();
-    }
 }

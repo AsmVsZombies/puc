@@ -4,9 +4,7 @@
 // took >= hitThres damage. HP follows the refresh accounting
 // (body + accessory_1 + accessory_2 * 0.2; see lib/system/spawn.cpp get_current_hp).
 //
-// It reuses pos::load_wave (defined in calc_pos.cpp's TU) via a forward
-// declaration so this TU need not include the non-inline seml/pos/operation.h,
-// which would collide at link time.
+// Survival considers only individuals retained at the original spawn.
 
 #include <map>
 #include <mutex>
@@ -22,18 +20,10 @@
 #include "common/test.h"    // assign_repeat
 #include "world.h"
 
-#include "seml/pos/types.h"    // pos::Test
+#include "seml/pos/operation.h"
 #include "seml/reader/lib.h"   // read_json_string, Config, Setting, Wave
 
 #include "params.h"
-
-// Defined in calc_pos.cpp's TU. Assembles a wave (setup/spawn 5x each/ice/cobs/
-// cards/fodder) into a pos::Test.
-namespace pos {
-void load_wave(const Setting& setting, const Wave& wave,
-    const std::vector<pvz_emulator::object::zombie_type>& zombie_types,
-    const std::vector<bool>& kept_rows, bool huge, Test& test);
-}
 
 namespace {
 
@@ -89,67 +79,24 @@ void test_one(const Config& config, int repeat,
             pos::Test test;
             pos::load_wave(config.setting, wave, zombie_types, {}, huge, test);
 
-            w.scene.reset();
-            w.scene.stop_spawn = true;
-            w.scene.ignore_game_over = true;
-            w.scene.disable_cob_delay = disable_cob_delay;
-
-            // Run setup + spawn (everything at tick <= 0), then snapshot each
-            // zombie's initial weighted hp (full accessories, balloon intact).
-            auto it = test.ops.begin();
-            int curr_tick = it->tick;
-            for (; it != test.ops.end() && it->tick <= 0; it++) {
-                ::run(w, curr_tick, it->tick);
-                it->f(w);
-            }
-            ::run(w, curr_tick, 0);
-
-            std::map<int, double> init_hp; // zombie uuid -> initial weighted hp
-            for (const auto& z : w.scene.zombies) {
-                if (z.master_id == -1) {
-                    init_hp[z.uuid] = weighted_hp(z);
-                }
+            test.start(w, disable_cob_delay);
+            std::vector<double> initial;
+            initial.reserve(test.samples.size());
+            for (const auto& sample : test.samples) {
+                initial.push_back(weighted_hp(*sample.zombie.ptr));
             }
 
-            // Remaining ops (cobs/cards/fodder), then settle to wave_length.
-            for (; it != test.ops.end() && it->tick <= wave.wave_length; it++) {
-                ::run(w, curr_tick, it->tick);
-                it->f(w);
-            }
-            ::run(w, curr_tick, wave.wave_length);
-
-            for (const auto& type : zombie_types) {
-                local[{static_cast<int>(wave_idx), type}].total_count += 5;
-            }
-
-            // Only ALIVE zombies are inspected here. The hit_count is derived as
-            // total - not_hit so that dead zombies (possibly already removed from
-            // the list) are all accounted for and contribute 0 hp to the average.
-            for (const auto& z : w.scene.zombies) {
-                // Judge aliveness exactly as the refresh calculator does
-                // (lib/system/spawn.cpp get_current_hp / refresh zombie_count):
-                // skip hypnotized zombies, any death animation, and summons.
-                // has_death_status() covers dying_from_instant_kill, which an ash
-                // attack (cob/jalapeno) uses for flying/special zombies (balloon/
-                // yeti/bungee) — they keep full hp for 300cs before vanishing, so
-                // without this they would read as survivors.
-                if (z.is_hypno || z.has_death_status() || z.master_id != -1)
-                    continue;
-                bool requested = false;
-                for (const auto& type : zombie_types) {
-                    if (z.type == type) {
-                        requested = true;
-                        break;
-                    }
-                }
-                if (!requested)
+            test.run_to(w, wave.wave_length);
+            for (size_t i = 0; i < test.samples.size(); ++i) {
+                const auto& sample = test.samples[i];
+                auto& s = local[{static_cast<int>(wave_idx), sample.type}];
+                ++s.total_count;
+                // Dead samples count as hit with zero HP, even during the ash animation.
+                if (!sample.alive())
                     continue;
 
-                double curr = weighted_hp(z);
-                auto found = init_hp.find(z.uuid);
-                double init = (found != init_hp.end()) ? found->second : curr;
-
-                auto& s = local[{static_cast<int>(wave_idx), z.type}];
+                double curr = weighted_hp(*sample.zombie.ptr);
+                double init = initial[i];
                 if (init - curr < hit_thres) {
                     s.not_hit_count++;
                     s.not_hit_hp_sum += curr;
@@ -177,6 +124,7 @@ std::string puc_dispatch_survive(const char* scenario_json, const char* params_j
     for (int n : puc_params::opt_int_array(params, "zombies")) {
         zombie_types.push_back(static_cast<zombie_type>(n));
     }
+    pos::validate_samples(config, zombie_types, pos::SampleMode::survival);
     int repeat = puc_params::opt_int(params, "repeat", 20000);
     bool disable_cob_delay = puc_params::opt_bool(params, "disableCobDelay", true);
     bool huge = puc_params::opt_bool(params, "huge", false);

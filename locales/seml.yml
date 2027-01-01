@@ -14,11 +14,11 @@ seml_line_prefix_src:
 
 # repeat/range header
 seml_wave_num_positive_int:
-  en: "wave number should be a positive integer"
-  zh: "波数应为正整数"
+  en: "wave number must be an integer from 1 to 99"
+  zh: "波号应为 1~99 内的整数"
 seml_start_wave_gt_end:
-  en: "start wave number should be greater than end wave number"
-  zh: "起始波数应大于终止波数"
+  en: "start wave number must not exceed end wave number"
+  zh: "起始波号不能大于终止波号"
 seml_dup_param:
   en: "duplicate parameter"
   zh: "参数重复"
@@ -61,6 +61,12 @@ seml_pogo_single_wave:
 seml_scene_required:
   en: "%{kind} needs a scene: header (DE/NE/PE/FE/RE/ME)"
   zh: "%{kind} 测试需要填写 scene:（DE/NE/PE/FE/RE/ME）"
+seml_wave_required:
+  en: "%{kind} needs at least one wave (w)"
+  zh: "%{kind} 测试至少需要一条波次记录（w）"
+seml_pos_types_required:
+  en: "pos needs at least one zombie type in types:"
+  zh: "pos 测试需要用 types: 指定至少一种僵尸"
 seml_protect_row_range:
   en: "protect row should be an integer in 1~%{max}"
   zh: "保护行应为 1~%{max} 内的整数"
@@ -98,6 +104,12 @@ seml_did_you_mean:
 seml_cannot_specify_zombie:
   en: "this zombie type cannot be specified"
   zh: "无法指定此僵尸类型"
+seml_invalid_initial_spawn:
+  en: "this zombie type cannot spawn independently"
+  zh: "该类型不能作为初始出怪"
+seml_imp_needs_garg:
+  en: "to track thrown imps, include garg or giga in types"
+  zh: "观察抛出的小鬼时，types 需同时包含白眼（白）或红眼（红）"
 seml_dup_zombie:
   en: "duplicate zombie type"
   zh: "僵尸类型重复"
@@ -127,12 +139,18 @@ seml_wave_len_ge_last_ice:
 seml_wave_len_positive:
   en: "wave length should be a positive integer"
   zh: "波长应为正整数"
+seml_refresh_wave_too_short:
+  en: "refresh requires a wave length of at least %{min} cs"
+  zh: "refresh 的波长不能短于 %{min}cs"
 seml_start_le_wavelen:
   en: "start time should be ≤ wave length"
   zh: "起始时刻应 ≤ 波长"
 seml_time_nonneg:
   en: "time should be a non-negative integer"
   zh: "时间应为非负整数"
+seml_time_overflow:
+  en: "the resulting time exceeds the supported range"
+  zh: "计算后的时间超出可表示范围"
 seml_no_delay_base:
   en: "no delay reference; use a non-delayed statement first"
   zh: "没有延迟基准, 请先使用非延迟语句"
@@ -157,8 +175,8 @@ seml_roof_need_col:
   en: "please provide the landing column for the roof scene"
   zh: "屋顶场合请提供落点列"
 seml_landing_col_range:
-  en: "landing column should be a number in 0.0~10.0"
-  zh: "落点列应为 0.0~10.0 内的数字"
+  en: "landing column must be between 0 and %{max}"
+  zh: "落点列应为 0~%{max} 内的数字"
 seml_need_n_landing_rows:
   en: "please provide %{n} landing rows"
   zh: "请提供 %{n} 个落点行"
@@ -211,9 +229,6 @@ seml_unknown_param:
 seml_supported_params:
   en: "%{key} (supported parameters: choose, waves)"
   zh: "%{key} (支持的参数: choose, waves)"
-seml_need_choose:
-  en: "the value of choose must be provided"
-  zh: "必须提供 choose 的值"
 
 # set / variable
 seml_need_var_expr:
@@ -327,14 +342,14 @@ seml_cumulative_prob:
   en: "cumulative probability"
   zh: "累积概率"
 seml_smash_rate:
-  en: "smash%"
-  zh: "砸率"
+  en: "smash% per giga"
+  zh: "单只红眼砸率"
 seml_smash_over_total:
   en: "smash/total"
   zh: "砸/总"
 seml_by_row:
-  en: "by row (1..%{max})"
-  zh: "分行 (1..%{max})"
+  en: "contribution by row"
+  zh: "各路砸率贡献"
 seml_by_effective_ops:
   en: "by effective ops:"
   zh: "按有效操作:"
@@ -380,75 +395,3 @@ seml_hit_avg_hp:
 seml_nothit_avg_hp:
   en: "nothit.hp"
   zh: "未受击均血"
-
-# ════════════════════════════════════════════════════════════════════════
-# Zombie display names for the clean table (src/seml/zombie.rs name_i18n).
-# zh keeps the vendor single-char glyphs; en uses the 4-char abbreviations.
-# (CSV export always uses the Chinese glyphs via zombie::name)
-# ════════════════════════════════════════════════════════════════════════
-zname_zombie:
-  en: "reg"
-  zh: "普"
-zname_flag:
-  en: "flag"
-  zh: "旗"
-zname_conehead:
-  en: "cone"
-  zh: "障"
-zname_pole_vaulting:
-  en: "pole"
-  zh: "杆"
-zname_buckethead:
-  en: "buck"
-  zh: "桶"
-zname_newspaper:
-  en: "news"
-  zh: "报"
-zname_screendoor:
-  en: "door"
-  zh: "门"
-zname_football:
-  en: "foot"
-  zh: "橄"
-zname_dancing:
-  en: "danc"
-  zh: "舞"
-zname_snorkel:
-  en: "snor"
-  zh: "潜"
-zname_zomboni:
-  en: "zomb"
-  zh: "车"
-zname_dolphin_rider:
-  en: "dolp"
-  zh: "豚"
-zname_jack_in_the_box:
-  en: "jack"
-  zh: "丑"
-zname_balloon:
-  en: "ball"
-  zh: "气"
-zname_digger:
-  en: "digg"
-  zh: "矿"
-zname_pogo:
-  en: "pogo"
-  zh: "跳"
-zname_yeti:
-  en: "yeti"
-  zh: "雪"
-zname_bungee:
-  en: "bung"
-  zh: "偷"
-zname_ladder:
-  en: "ladd"
-  zh: "梯"
-zname_catapult:
-  en: "cata"
-  zh: "篮"
-zname_gargantuar:
-  en: "garg"
-  zh: "白"
-zname_giga_gargantuar:
-  en: "giga"
-  zh: "红"

@@ -7,17 +7,19 @@
 //! gap between them is the actual recharge interval (must be `>= 3475`cs to be
 //! feasible). This is pure timing math — the emulator is not involved.
 
+use std::cmp::Reverse;
+
 use super::parser;
 use super::types::Action;
 
 /// Cob cannon recharge time (cs).
-const RECHARGE: i64 = 3475;
+const RECHARGE: i128 = 3475;
 
 /// One cannon shot, placed on the absolute timeline.
 struct Shot {
-    wave: i32, // 1-based absolute wave number
-    tw: i32,   // time within the wave
-    abs: i64,  // absolute time across all preceding waves
+    wave: i128, // source wave, extended across cycles (w0 precedes w1)
+    tw: i32,    // time within the wave
+    abs: i128,  // ncobs × cycle length can exceed i64
 }
 
 pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
@@ -34,9 +36,8 @@ pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
     // the next wave's window), so sort by absolute time afterwards to get the true
     // global FIFO order rather than relying on wave-by-wave append order.
     let mut base: Vec<Shot> = Vec::new();
-    let mut offset: i64 = 0;
-    for (i, wave) in parsed.config.waves.iter().enumerate() {
-        let wave_num = (i + 1) as i32;
+    let mut cycle_len = 0;
+    for wave in &parsed.config.waves {
         for action in &wave.actions {
             if let Action::Cob {
                 time, positions, ..
@@ -44,18 +45,17 @@ pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
             {
                 for _ in 0..positions.len() {
                     base.push(Shot {
-                        wave: wave_num,
+                        wave: i128::from(wave.wave_num),
                         tw: *time,
-                        abs: offset + *time as i64,
+                        abs: cycle_len + i128::from(*time),
                     });
                 }
             }
         }
-        offset += wave.wave_length as i64;
+        cycle_len += i128::from(wave.wave_length);
     }
     base.sort_by_key(|s| s.abs); // stable: keeps same-time shots (PP/DD) adjacent
-    let cycle_len = offset; // total length of one cycle
-    let waves_per_cycle = parsed.config.waves.len() as i32;
+    let waves_per_cycle = parsed.config.waves.len() as i128;
     let per_cycle = base.len();
     if per_cycle == 0 {
         return Err(t!("seml_no_cob_action").to_string());
@@ -66,55 +66,52 @@ pub fn run_text(text: &str, compact: bool, strict: bool) -> Result<(), String> {
     // In compact mode only failing reuses (recharge gap < 3475cs) are printed and a
     // lone `all ok` is shown when nothing fails; the `next:` line is kept either way.
     let mut any_fail = false;
-    let mut next_line: Option<String> = None;
 
     if looping {
-        // Steady state is cyclic: the reuse target of first-cycle shot `i` is global
-        // FIFO index `i + ncobs`, which falls `k` whole cycles later at position
-        // `j % per_cycle` within the cycle. Compute it directly so a large `ncobs`
-        // never forces materializing all the intervening cycles.
-        for i in 0..per_cycle {
-            let j = i + ncobs;
-            let k = (j / per_cycle) as i64;
-            let dst_base = &base[j % per_cycle];
+        // Fold each shot into the steady cycle. At equal phases, a shot
+        // carried over from an earlier cycle was scheduled first. Stable
+        // sorting preserves the written order for ties within a cycle.
+        let mut order: Vec<_> = (0..per_cycle).collect();
+        order.sort_by_cached_key(|&i| (base[i].abs % cycle_len, Reverse(base[i].abs)));
+
+        // Keep the report in absolute source-time order. Jump directly to
+        // the target rank, even when the pool spans many cycles.
+        let mut target_rank = vec![0; per_cycle];
+        for (rank, &i) in order.iter().enumerate() {
+            target_rank[i] = rank + ncobs;
+        }
+        for (src, rank) in base.iter().zip(target_rank) {
+            let target = &base[order[rank % per_cycle]];
+            // Convert from the target's landing cycle back to its source
+            // cycle. A delayed shot can originate in w0 or an earlier wave.
+            let cycles = src.abs / cycle_len + (rank / per_cycle) as i128 - target.abs / cycle_len;
             let dst = Shot {
-                wave: dst_base.wave + k as i32 * waves_per_cycle,
-                tw: dst_base.tw,
-                abs: dst_base.abs + k * cycle_len,
+                wave: target.wave + cycles * waves_per_cycle,
+                tw: target.tw,
+                abs: target.abs + cycles * cycle_len,
             };
-            any_fail |= emit_line(&base[i], &dst, compact);
+            any_fail |= emit_line(src, &dst, compact);
         }
     } else {
-        let len = base.len();
-        for i in 0..len {
-            if i + ncobs < len {
-                any_fail |= emit_line(&base[i], &base[i + ncobs], compact);
-            }
+        for (src, dst) in base.iter().zip(base.iter().skip(ncobs)) {
+            any_fail |= emit_line(src, dst, compact);
         }
-        // Per-cannon recharge remaining at sim end (= end of the last wave). FIFO:
-        // cannon c last fires at the largest index i with i % ncobs == c. `None`
-        // marks a cannon that never fired -> rendered as "-inf". Not clamped: a
-        // cannon that recovered before sim end shows a negative number.
-        let mut remaining: Vec<Option<i64>> = vec![None; ncobs];
-        for (i, s) in base.iter().enumerate() {
-            remaining[i % ncobs] = Some(RECHARGE - (cycle_len - s.abs));
-        }
-        remaining.sort(); // None < Some(_), Some ascending
-        let cells: Vec<String> = remaining
-            .iter()
-            .map(|r| match r {
-                Some(v) => v.to_string(),
-                None => "-inf".to_string(),
-            })
-            .collect();
-        next_line = Some(format!("next: {}", cells.join(" ")));
     }
 
     if compact && !any_fail {
         outln!("all ok");
     }
-    if let Some(line) = next_line {
-        outln!("{}", line);
+    if !looping {
+        // FIFO leaves the last ncobs shots on distinct cannons. They are
+        // already in recharge order, after any cannons that never fired.
+        out!("next:");
+        for _ in per_cycle..ncobs {
+            out!(" -inf");
+        }
+        for shot in &base[per_cycle.saturating_sub(ncobs)..] {
+            out!(" {}", shot.abs + RECHARGE - cycle_len);
+        }
+        outln!();
     }
 
     Ok(())

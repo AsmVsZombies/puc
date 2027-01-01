@@ -35,6 +35,14 @@ pub struct ProtectPos {
     pub col: i32,
 }
 
+impl ProtectPos {
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        // A cannon also occupies the column to the left of its listed position.
+        let left = |p: &Self| p.col - i32::from(p.kind == ProtectKind::Cob);
+        self.row == other.row && left(self) <= other.col && left(other) <= self.col
+    }
+}
+
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Wave {

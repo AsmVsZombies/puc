@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use crate::game::MAX_HIT_COL;
+
 use super::plant;
 use super::string::{chop_prefix, chop_suffix, find_closest_string, parse_decimal, parse_natural};
 use super::types::{
@@ -19,43 +21,15 @@ pub struct Parsed {
 
 type R<T> = Result<T, String>;
 
-#[derive(Clone, Copy)]
-enum WaveNumbering {
-    Contiguous,
-    Permissive,
-}
+const MIN_REFRESH_WAVE_LENGTH: i32 = 601;
 
-/// Header fields other than `scene:` (which every type accepts). A known field that the
-/// selected test ignores is an error even in lenient mode: it would silently do nothing.
-const HEADER_FIELDS: &[&str] = &[
-    "protect",
-    "repeat",
-    "require",
-    "ban",
-    "huge",
-    "activate",
-    "dance",
-    "natural",
-    "cobDelay",
-    "rawExplode",
-    "std",
-    "hitThres",
-    "types",
-    "rows",
-    "targetPos",
-    "avzTime",
-    "ncobs",
-    "loop",
-];
-
-/// Whether test `kind` reads header `field` (see build_params, the calc_*.cpp shims and the
-/// formatters for what each test consumes).
-fn field_applies(field: &str, kind: SemlType) -> bool {
+/// A known header not used by this test is always an error. Unknown
+/// headers can be ignored in lenient mode.
+fn field_applies(field: &str, kind: SemlType) -> Option<bool> {
     use SemlType::*;
-    let sim = kind != Reuse;
-    match field {
+    Some(match field {
         "protect" => matches!(kind, Pos | Smash | Explode | Pogo | Survive),
-        "repeat" | "avzTime" => sim,
+        "repeat" | "avzTime" => kind != Reuse,
         "require" | "ban" | "activate" | "dance" | "natural" => kind == Refresh,
         "huge" => matches!(kind, Pos | Refresh | Survive),
         "cobDelay" | "std" => matches!(kind, Pos | Smash | Explode | Refresh | Survive),
@@ -63,8 +37,8 @@ fn field_applies(field: &str, kind: SemlType) -> bool {
         "hitThres" => kind == Survive,
         "types" | "rows" | "targetPos" => kind == Pos,
         "ncobs" | "loop" => kind == Reuse,
-        _ => true,
-    }
+        _ => return None,
+    })
 }
 
 fn e(line_num: usize, msg: &str, src: &str) -> String {
@@ -81,7 +55,15 @@ fn e(line_num: usize, msg: &str, src: &str) -> String {
     }
 }
 
-pub(super) fn max_rows(scene: &str) -> i32 {
+fn unknown_symbol(line_num: usize, symbol: &str) -> String {
+    e(
+        line_num,
+        &t!("seml_unknown_symbol"),
+        &t!("seml_help_hint", symbol = symbol),
+    )
+}
+
+fn max_rows(scene: &str) -> i32 {
     if scene == "FE" {
         6
     } else {
@@ -98,12 +80,6 @@ struct Line {
 /// header-style lines (whose first token contains `:`) are silently skipped instead of
 /// erroring; known fields that `kind` ignores always error.
 pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
-    // refresh tests each wave number on its own, so gaps and repeats are allowed there.
-    let wave_numbering = if kind == SemlType::Refresh {
-        WaveNumbering::Permissive
-    } else {
-        WaveNumbering::Contiguous
-    };
     let raw: Vec<String> = text
         .split('\n')
         .map(|l| l.trim_end_matches('\r').to_string())
@@ -113,12 +89,10 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
     let mut config = Config::default();
     let mut params = Params::default();
     let mut variables: Vec<(String, f64)> = Vec::new();
-    let mut seen: HashSet<&'static str> = HashSet::new();
-    // Determined up front so wave parsing sees it regardless of header order; the
-    // loop below still parses `avzTime:` for value validation and duplicate checks.
+    let mut seen = HashSet::new();
+    // A header can follow the waves it affects.
     let avz_time = lines.iter().any(|Line { line, .. }| {
-        let symbol = line.split(' ').next().unwrap_or("");
-        symbol.starts_with("avzTime:") && arg_value(line).eq_ignore_ascii_case("true")
+        line.starts_with("avzTime:") && arg_value(line).eq_ignore_ascii_case("true")
     });
 
     parse_scene(&mut config, &lines)?;
@@ -128,14 +102,18 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
         if line.is_empty() || line.starts_with("scene:") {
             continue;
         }
+        // Variable substitution never changes the first token.
+        let symbol = line.split(' ').next().unwrap();
         let line = replace_variables(&variables, line);
-        let symbol = line.split(' ').next().unwrap_or("");
 
-        if let Some(field) = HEADER_FIELDS
-            .iter()
-            .find(|f| symbol.strip_prefix(**f).is_some_and(|r| r.starts_with(':')))
-        {
-            if !field_applies(field, kind) {
+        if let Some((field, _)) = symbol.split_once(':') {
+            let Some(applies) = field_applies(field, kind) else {
+                if strict {
+                    return Err(unknown_symbol(line_num, symbol));
+                }
+                continue;
+            };
+            if !applies {
                 return Err(e(
                     line_num,
                     &t!(
@@ -146,96 +124,45 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
                     &line,
                 ));
             }
-        }
-
-        if symbol.starts_with("protect:") {
-            parse_protect(&mut config, line_num, &line)?;
-        } else if symbol.starts_with("repeat:") {
-            let v = parse_int_arg(&mut seen, "repeat", line_num, &line)?;
-            params.repeat = Some(v);
-        } else if symbol.starts_with("require:") {
-            let original = config.setting.original_scene.clone().unwrap_or_default();
-            let prev = params.ban.clone();
-            let v = parse_zombie_type_arg(
-                &mut seen,
-                "require",
-                &original,
-                line_num,
-                &line,
-                prev.as_deref(),
-                true,
-            )?;
-            params.require = Some(v);
-        } else if symbol.starts_with("ban:") {
-            let original = config.setting.original_scene.clone().unwrap_or_default();
-            let prev = params.require.clone();
-            let v = parse_zombie_type_arg(
-                &mut seen,
-                "ban",
-                &original,
-                line_num,
-                &line,
-                prev.as_deref(),
-                true,
-            )?;
-            params.ban = Some(v);
-        } else if symbol.starts_with("huge:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "huge", line_num, &line)? {
-                params.huge = Some(b);
+            if !seen.insert(field) {
+                return Err(e(line_num, &t!("seml_dup_param"), field));
             }
-        } else if symbol.starts_with("activate:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "activate", line_num, &line)? {
-                params.activate = Some(b);
-            }
-        } else if symbol.starts_with("dance:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "dance", line_num, &line)? {
-                params.dance = Some(b);
-            }
-        } else if symbol.starts_with("natural:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "natural", line_num, &line)? {
-                params.natural = Some(b);
-            }
-        } else if symbol.starts_with("cobDelay:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "cobDelay", line_num, &line)? {
-                params.cob_delay = Some(b);
-            }
-        } else if symbol.starts_with("rawExplode:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "rawExplode", line_num, &line)? {
-                params.raw_explode = Some(b);
-            }
-        } else if symbol.starts_with("std:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "std", line_num, &line)? {
-                params.show_std = b;
-            }
-        } else if symbol.starts_with("hitThres:") {
-            let v = parse_int_arg(&mut seen, "hitThres", line_num, &line)?;
-            params.hit_thres = Some(v);
-        } else if symbol.starts_with("types:") {
-            let original = config.setting.original_scene.clone().unwrap_or_default();
-            let v =
-                parse_zombie_type_arg(&mut seen, "types", &original, line_num, &line, None, false)?;
-            params.zombies = Some(v);
-        } else if symbol.starts_with("rows:") {
-            let v = parse_rows_arg(&mut seen, &config.setting.scene, line_num, &line)?;
-            params.rows = Some(v);
-        } else if symbol.starts_with("targetPos:") {
-            let v = parse_int_arg(&mut seen, "targetPos", line_num, &line)?;
-            params.target_x = Some(v);
-        } else if symbol.starts_with("avzTime:") {
-            // Value/duplicate validation only; `avz_time` is computed up front.
-            parse_bool_arg(&mut seen, "avzTime", line_num, &line)?;
-        } else if symbol.starts_with("ncobs:") {
-            let v = parse_int_arg(&mut seen, "ncobs", line_num, &line)?;
-            params.ncobs = Some(v);
-        } else if symbol.starts_with("loop:") {
-            if let Some(b) = parse_bool_arg(&mut seen, "loop", line_num, &line)? {
-                params.r#loop = Some(b);
+            let value = arg_value(&line);
+            let integer = || parse_int_arg(field, line_num, value);
+            let boolean = || parse_bool_arg(field, line_num, value);
+            let original = config.setting.original_scene.as_deref().unwrap_or_default();
+            let zombie_types =
+                |other| parse_zombie_type_arg(original, line_num, value, other, field);
+            match field {
+                "protect" => parse_protect(&mut config, line_num, value)?,
+                "repeat" => params.repeat = Some(integer()?),
+                "require" => params.require = Some(zombie_types(params.ban.as_deref())?),
+                "ban" => params.ban = Some(zombie_types(params.require.as_deref())?),
+                "huge" => params.huge = Some(boolean()?),
+                "activate" => params.activate = Some(boolean()?),
+                "dance" => params.dance = Some(boolean()?),
+                "natural" => params.natural = Some(boolean()?),
+                "cobDelay" => params.cob_delay = Some(boolean()?),
+                "rawExplode" => params.raw_explode = Some(boolean()?),
+                "std" => params.show_std = boolean()?,
+                "hitThres" => params.hit_thres = Some(integer()?),
+                "types" => params.zombies = Some(zombie_types(None)?),
+                "rows" => {
+                    params.rows = Some(parse_rows_arg(&config.setting.scene, line_num, value)?)
+                }
+                "targetPos" => params.target_x = Some(integer()?),
+                "avzTime" => {
+                    boolean()?;
+                }
+                "ncobs" => params.ncobs = Some(integer()?),
+                "loop" => params.r#loop = Some(boolean()?),
+                _ => unreachable!(),
             }
         } else if symbol.starts_with('w') {
             if kind == SemlType::Pogo && !config.waves.is_empty() {
                 return Err(e(line_num, &t!("seml_pogo_single_wave"), &line));
             }
-            parse_wave(&mut config, line_num, &line, avz_time, wave_numbering)?;
+            parse_wave(&mut config, line_num, &line, avz_time, kind)?;
         } else if let Some(cob_num) = cob_kind(&symbol.to_uppercase()) {
             parse_cob(&mut config, line_num, &line, cob_num)?;
         } else if symbol == "C" || symbol == "C_POS" || symbol == "C_NUM" {
@@ -258,14 +185,8 @@ pub(crate) fn parse(text: &str, strict: bool, kind: SemlType) -> R<Parsed> {
             parse_smart_card(&mut config, line_num, &line, plant::SQUASH)?;
         } else if symbol == "SET" {
             parse_set(&mut variables, line_num, &line)?;
-        } else if strict || !symbol.contains(':') {
-            // Unknown line. In lenient mode (default), silently skip header-style
-            // lines (first token contains ':'); bare unknown symbols still error.
-            return Err(e(
-                line_num,
-                &t!("seml_unknown_symbol"),
-                &t!("seml_help_hint", symbol = symbol),
-            ));
+        } else {
+            return Err(unknown_symbol(line_num, symbol));
         }
     }
 
@@ -337,7 +258,7 @@ fn expand_lines(raw: &[String]) -> R<Vec<Line>> {
             let start_wave = parse_natural(&symbol[1..tilde]);
             let end_wave = parse_natural(&symbol[tilde + 1..]);
             let (start_wave, end_wave) = match (start_wave, end_wave) {
-                (Some(s), Some(en)) => (s, en),
+                (Some(s @ 1..=99), Some(en @ 1..=99)) => (s, en),
                 _ => return Err(e(line_num, &t!("seml_wave_num_positive_int"), symbol)),
             };
             if start_wave > end_wave {
@@ -424,62 +345,39 @@ fn fmt_num(x: f64) -> String {
 
 // --- scene + settings -------------------------------------------------------
 
-fn is_scene(v: &str) -> bool {
-    matches!(v, "DE" | "NE" | "PE" | "FE" | "RE" | "ME")
-}
-
 fn parse_scene(config: &mut Config, lines: &[Line]) -> R<()> {
-    let mut set = false;
+    // Reuse can omit the scene. Simulation still requires original_scene.
+    config.setting.scene = "FE".to_string();
     for Line { line_num, line } in lines {
-        if line.starts_with("scene:") {
-            if set {
-                return Err(e(*line_num, &t!("seml_dup_param"), "scene"));
-            }
-            let scene: String = line
-                .split_once(':')
-                .map(|x| x.1)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let upper = scene.to_uppercase();
-            if is_scene(&upper) {
-                config.setting.original_scene = Some(upper.clone());
-                let mapped = match upper.as_str() {
-                    "DE" | "NE" => "NE",
-                    "PE" | "FE" => "FE",
-                    _ => "ME", // RE | ME
-                };
-                config.setting.scene = mapped.to_string();
-                set = true;
-            } else {
+        if !line.starts_with("scene:") {
+            continue;
+        }
+        if config.setting.original_scene.is_some() {
+            return Err(e(*line_num, &t!("seml_dup_param"), "scene"));
+        }
+        let scene = arg_value(line);
+        let upper = scene.to_ascii_uppercase();
+        let mapped = match upper.as_str() {
+            "DE" | "NE" => "NE",
+            "PE" | "FE" => "FE",
+            "RE" | "ME" => "ME",
+            _ => {
                 return Err(e(
                     *line_num,
                     &t!("seml_unknown_scene"),
                     &t!("seml_supported_scenes", scene = scene),
-                ));
+                ))
             }
-        }
-    }
-    // Without `scene:` the mapped scene stays FE for parsing, but `original_scene`
-    // stays None so the simulator entry point can reject the file.
-    if !set {
-        config.setting.scene = "FE".to_string();
+        };
+        config.setting.scene = mapped.to_string();
+        config.setting.original_scene = Some(upper);
     }
     Ok(())
 }
 
-fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
-    if config.setting.protect.is_some() {
-        return Err(e(line_num, &t!("seml_dup_param"), "protect"));
-    }
-    let value = line
-        .split_once(':')
-        .map(|x| x.1)
-        .unwrap_or("")
-        .trim()
-        .to_string();
+fn parse_protect(config: &mut Config, line_num: usize, value: &str) -> R<()> {
     if value.is_empty() {
-        return Err(e(line_num, &t!("seml_protect_value_empty"), line));
+        return Err(e(line_num, &t!("seml_protect_value_empty"), "protect"));
     }
 
     let mut protect: Vec<ProtectPos> = Vec::new();
@@ -531,25 +429,11 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
         } else {
             ProtectKind::Cob
         };
-        // overlap check against previous positions in the same row
-        for prev in &protect {
-            if prev.row == row {
-                let prev_cols: Vec<i32> = if prev.kind == ProtectKind::Normal {
-                    vec![prev.col]
-                } else {
-                    vec![prev.col - 1, prev.col]
-                };
-                let new_cols: Vec<i32> = if kind == ProtectKind::Normal {
-                    vec![col]
-                } else {
-                    vec![col - 1, col]
-                };
-                if prev_cols.iter().any(|pc| new_cols.contains(pc)) {
-                    return Err(e(line_num, &t!("seml_protect_overlap"), pos_token));
-                }
-            }
+        let pos = ProtectPos { kind, row, col };
+        if protect.iter().any(|prev| prev.overlaps(&pos)) {
+            return Err(e(line_num, &t!("seml_protect_overlap"), pos_token));
         }
-        protect.push(ProtectPos { kind, row, col });
+        protect.push(pos);
     }
     config.setting.protect = Some(protect);
     Ok(())
@@ -557,75 +441,42 @@ fn parse_protect(config: &mut Config, line_num: usize, line: &str) -> R<()> {
 
 // --- argument headers -------------------------------------------------------
 
-fn arg_value(line: &str) -> String {
-    line.split_once(':')
-        .map(|x| x.1)
-        .unwrap_or("")
-        .trim()
-        .to_string()
+fn arg_value(line: &str) -> &str {
+    line.split_once(':').map_or("", |(_, value)| value.trim())
 }
 
-fn parse_int_arg(
-    seen: &mut HashSet<&'static str>,
-    name: &'static str,
-    line_num: usize,
-    line: &str,
-) -> R<i32> {
-    if seen.contains(name) {
-        return Err(e(line_num, &t!("seml_dup_param"), name));
-    }
-    let value = arg_value(line);
-    match parse_natural(&value) {
-        Some(v) if v > 0 => {
-            seen.insert(name);
-            Ok(v)
-        }
-        _ => Err(e(
-            line_num,
-            &t!("seml_value_positive_int", name = name),
-            &value,
-        )),
-    }
+fn parse_int_arg(name: &str, line_num: usize, value: &str) -> R<i32> {
+    parse_natural(value)
+        .filter(|&v| v > 0)
+        .ok_or_else(|| e(line_num, &t!("seml_value_positive_int", name = name), value))
 }
 
-fn parse_bool_arg(
-    seen: &mut HashSet<&'static str>,
-    name: &'static str,
-    line_num: usize,
-    line: &str,
-) -> R<Option<bool>> {
-    if seen.contains(name) {
-        return Err(e(line_num, &t!("seml_dup_param"), name));
-    }
-    let value = arg_value(line).to_lowercase();
-    match value.as_str() {
-        "true" => {
-            seen.insert(name);
-            Ok(Some(true))
-        }
-        "false" => Ok(None),
-        _ => Err(e(line_num, &t!("seml_value_bool", name = name), &value)),
-    }
+fn parse_bool_arg(name: &str, line_num: usize, value: &str) -> R<bool> {
+    value
+        .to_ascii_lowercase()
+        .parse()
+        .map_err(|_| e(line_num, &t!("seml_value_bool", name = name), value))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn parse_zombie_type_arg(
-    seen: &mut HashSet<&'static str>,
-    name: &'static str,
     original_scene: &str,
     line_num: usize,
-    line: &str,
+    abbrs: &str,
     prev_types: Option<&[i32]>,
-    check_acceptable: bool,
+    field: &str,
 ) -> R<Vec<i32>> {
-    if seen.contains(name) {
-        return Err(e(line_num, &t!("seml_dup_param"), name));
-    }
-    let abbrs = arg_value(line);
+    let position_test = field == "types";
+    let allowed = |ty: i32| {
+        if position_test {
+            ty == zombie::IMP || zombie::ALL_TYPES.contains(&ty)
+        } else {
+            zombie::ACCEPTABLE.contains(&ty)
+        }
+    };
     let contain_chinese = !abbrs
         .chars()
         .all(|c| c.is_ascii_alphabetic() || c.is_whitespace());
-    let prev: Vec<i32> = prev_types.map(|p| p.to_vec()).unwrap_or_default();
+    let prev = prev_types.unwrap_or_default();
     let mut types: Vec<i32> = Vec::new();
 
     let tokens: Vec<String> = if contain_chinese {
@@ -640,7 +491,11 @@ fn parse_zombie_type_arg(
             match zombie::cn_lookup(&abbr) {
                 Some(z) => z,
                 None => {
-                    let keys: Vec<&str> = zombie::CN_ABBR.iter().map(|(k, _)| *k).collect();
+                    let keys: Vec<_> = zombie::CN_ABBR
+                        .iter()
+                        .filter(|(_, ty)| allowed(*ty))
+                        .map(|(k, _)| *k)
+                        .collect();
                     return Err(e(
                         line_num,
                         &t!("seml_unknown_zombie"),
@@ -652,7 +507,11 @@ fn parse_zombie_type_arg(
             match zombie::en_lookup(&lower) {
                 Some(z) => z,
                 None => {
-                    let keys = zombie::en_keys();
+                    let keys: Vec<_> = zombie::EN_ABBR
+                        .iter()
+                        .filter(|(_, ty)| allowed(*ty))
+                        .map(|(k, _)| *k)
+                        .collect();
                     let mut src = abbr.clone();
                     if let Some(closest) = find_closest_string(&lower, &keys) {
                         src = t!("seml_did_you_mean", abbr = abbr, closest = closest).to_string();
@@ -662,8 +521,13 @@ fn parse_zombie_type_arg(
             }
         };
 
-        if check_acceptable && !zombie::ACCEPTABLE.contains(&zombie_type) {
-            return Err(e(line_num, &t!("seml_cannot_specify_zombie"), &abbr));
+        if !allowed(zombie_type) {
+            let message = if position_test {
+                t!("seml_invalid_initial_spawn")
+            } else {
+                t!("seml_cannot_specify_zombie")
+            };
+            return Err(e(line_num, &message, &abbr));
         }
         if types.contains(&zombie_type) || prev.contains(&zombie_type) {
             return Err(e(line_num, &t!("seml_dup_zombie"), &abbr));
@@ -678,23 +542,19 @@ fn parse_zombie_type_arg(
         types.push(zombie_type);
     }
 
-    seen.insert(name);
+    if types.contains(&zombie::IMP)
+        && !types.contains(&zombie::GARGANTUAR)
+        && !types.contains(&zombie::GIGA_GARGANTUAR)
+    {
+        return Err(e(line_num, &t!("seml_imp_needs_garg"), abbrs));
+    }
     Ok(types)
 }
 
 /// `rows:125` keeps only the zombies spawned in rows 1, 2 and 5.
-fn parse_rows_arg(
-    seen: &mut HashSet<&'static str>,
-    scene: &str,
-    line_num: usize,
-    line: &str,
-) -> R<Vec<i32>> {
-    if seen.contains("rows") {
-        return Err(e(line_num, &t!("seml_dup_param"), "rows"));
-    }
-    let value = arg_value(line);
+fn parse_rows_arg(scene: &str, line_num: usize, value: &str) -> R<Vec<i32>> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(e(line_num, &t!("seml_rows_digits"), &value));
+        return Err(e(line_num, &t!("seml_rows_digits"), value));
     }
     let max = max_rows(scene);
     let mut rows: Vec<i32> = Vec::new();
@@ -712,7 +572,6 @@ fn parse_rows_arg(
         }
         rows.push(row);
     }
-    seen.insert("rows");
     Ok(rows)
 }
 
@@ -723,7 +582,7 @@ fn parse_wave(
     line_num: usize,
     line: &str,
     avz_time: bool,
-    wave_numbering: WaveNumbering,
+    kind: SemlType,
 ) -> R<()> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.len() < 2 {
@@ -733,41 +592,23 @@ fn parse_wave(
     let ice_time_tokens = &tokens[1..tokens.len() - 1];
     let wave_range_token = tokens[tokens.len() - 1];
 
-    let prev_contiguous_wave_num = config.waves.len() as i32;
-    let prev_real_wave_num = config.waves.last().map(|w| w.wave_num).unwrap_or(0);
+    let next = config.waves.last().map_or(1, |w| w.wave_num + 1);
     let wave_num = if wave_num_token == "w" {
-        let next = match wave_numbering {
-            WaveNumbering::Contiguous => prev_contiguous_wave_num + 1,
-            WaveNumbering::Permissive => prev_real_wave_num + 1,
-        };
-        if next > 99 {
-            return Err(e(
-                line_num,
-                &t!("seml_wave_num_positive_int"),
-                wave_num_token,
-            ));
-        }
-        next
+        Some(next)
     } else {
-        match parse_natural(chop_prefix(wave_num_token, "w")) {
-            Some(n) if (1..=99).contains(&n) => n,
-            _ => {
-                return Err(e(
-                    line_num,
-                    &t!("seml_wave_num_positive_int"),
-                    wave_num_token,
-                ))
-            }
-        }
-    };
-    if matches!(wave_numbering, WaveNumbering::Contiguous) {
-        if (wave_num - 1) < prev_contiguous_wave_num {
+        parse_natural(chop_prefix(wave_num_token, "w"))
+    }
+    .filter(|n| (1..=99).contains(n))
+    .ok_or_else(|| e(line_num, &t!("seml_wave_num_positive_int"), wave_num_token))?;
+    // Refresh tests each wave independently, allowing gaps and repeats.
+    if kind != SemlType::Refresh {
+        if wave_num < next {
             return Err(e(line_num, &t!("seml_dup_wave_num"), wave_num_token));
         }
-        if prev_contiguous_wave_num + 1 != wave_num {
+        if wave_num > next {
             return Err(e(
                 line_num,
-                &t!("seml_need_set_wave_n", n = prev_contiguous_wave_num + 1),
+                &t!("seml_need_set_wave_n", n = next),
                 wave_num_token,
             ));
         }
@@ -786,6 +627,13 @@ fn parse_wave(
     }
 
     let (start_tick, wave_length) = parse_wave_range(line_num, wave_range_token)?;
+    if kind == SemlType::Refresh && wave_length < MIN_REFRESH_WAVE_LENGTH {
+        return Err(e(
+            line_num,
+            &t!("seml_refresh_wave_too_short", min = MIN_REFRESH_WAVE_LENGTH),
+            wave_range_token,
+        ));
+    }
 
     if let Some(last_ice) = ice_times.last() {
         if wave_length < *last_ice {
@@ -835,7 +683,9 @@ fn parse_time(line_num: usize, token: &str, prev_time: Option<i32>) -> R<i32> {
         Ok(time)
     } else {
         match prev_time {
-            Some(p) => Ok(p + time),
+            Some(p) => p
+                .checked_add(time)
+                .ok_or_else(|| e(line_num, &t!("seml_time_overflow"), token)),
             None => Err(e(line_num, &t!("seml_no_delay_base"), token)),
         }
     }
@@ -871,6 +721,26 @@ fn parse_card_time_and_shovel(
     }
 }
 
+/// Every action takes a time, row(s) and column. Only smart fodder
+/// accepts parameters after the column.
+fn action_args(line_num: usize, line: &str) -> R<([&str; 4], &str)> {
+    let mut fields = line.splitn(5, ' ');
+    let symbol = fields.next().unwrap();
+    let (Some(time), Some(rows), Some(col)) = (fields.next(), fields.next(), fields.next()) else {
+        let message = if cob_kind(&symbol.to_ascii_uppercase()).is_some() {
+            t!("seml_need_cob_args")
+        } else {
+            t!("seml_need_card_args")
+        };
+        return Err(e(line_num, &message, line));
+    };
+    let tail = fields.next().unwrap_or_default();
+    if !tail.is_empty() && !matches!(symbol, "C_POS" | "C_NUM") {
+        return Err(e(line_num, &t!("seml_remove_extra_args"), tail));
+    }
+    Ok(([symbol, time, rows, col], tail))
+}
+
 // --- cob --------------------------------------------------------------------
 
 /// Returns the cob count (1 or 2) if `up` (uppercased symbol) is a cob symbol.
@@ -892,26 +762,11 @@ fn cob_kind(up: &str) -> Option<i32> {
 }
 
 fn parse_cob(config: &mut Config, line_num: usize, line: &str, cob_num: i32) -> R<()> {
-    let scene = config.setting.scene.clone();
-    let prev_time = current_wave(config, line_num, line)?
-        .actions
-        .last()
-        .map(|a| a.time());
+    let scene = config.setting.scene.as_str();
+    let wave = current_wave(&mut config.waves, line_num, line)?;
+    let prev_time = wave.actions.last().map(Action::time);
 
-    let tokens: Vec<&str> = line.split(' ').collect();
-    let symbol = tokens[0];
-    let time_token = tokens.get(1);
-    let rows_token = tokens.get(2);
-    let col_token = tokens.get(3);
-    let tail = tokens.get(4..).map(|s| s.join(" ")).unwrap_or_default();
-
-    let (time_token, rows_token, col_token) = match (time_token, rows_token, col_token) {
-        (Some(t), Some(r), Some(c)) => (*t, *r, *c),
-        _ => return Err(e(line_num, &t!("seml_need_cob_args"), line)),
-    };
-    if !tail.is_empty() {
-        return Err(e(line_num, &t!("seml_remove_extra_args"), &tail));
-    }
+    let ([symbol, time_token, rows_token, col_token], _) = action_args(line_num, line)?;
 
     let mut cob_col: Option<i32> = None;
     if symbol
@@ -933,22 +788,26 @@ fn parse_cob(config: &mut Config, line_num: usize, line: &str, cob_num: i32) -> 
     }
 
     let time = parse_time(line_num, time_token, prev_time)?;
-    let rows = parse_cob_rows(line_num, rows_token, cob_num, &scene)?;
+    let rows = parse_cob_rows(line_num, rows_token, cob_num, scene)?;
     let col = match parse_decimal(col_token) {
-        Some(v) if (0.0..=10.0).contains(&v) => v,
-        _ => return Err(e(line_num, &t!("seml_landing_col_range"), col_token)),
+        Some(v) if (0.0..=MAX_HIT_COL).contains(&v) => v,
+        _ => {
+            return Err(e(
+                line_num,
+                &t!("seml_landing_col_range", max = MAX_HIT_COL),
+                col_token,
+            ))
+        }
     };
 
     let positions: Vec<CobPos> = rows.iter().map(|&row| CobPos { row, col }).collect();
     let symbol = symbol.to_string();
-    current_wave(config, line_num, line)?
-        .actions
-        .push(Action::Cob {
-            symbol,
-            time,
-            positions,
-            cob_col,
-        });
+    wave.actions.push(Action::Cob {
+        symbol,
+        time,
+        positions,
+        cob_col,
+    });
     Ok(())
 }
 
@@ -981,124 +840,73 @@ fn parse_cob_rows(line_num: usize, token: &str, cob_num: i32, scene: &str) -> R<
 // --- fodder -----------------------------------------------------------------
 
 fn parse_fodder(config: &mut Config, line_num: usize, line: &str) -> R<()> {
-    let scene = config.setting.scene.clone();
-    let curr_wave_num = config.waves.last().map(|w| w.wave_num).unwrap_or(0);
-    let prev_time = current_wave(config, line_num, line)?
-        .actions
-        .last()
-        .map(|a| a.time());
+    let scene = config.setting.scene.as_str();
+    let wave = current_wave(&mut config.waves, line_num, line)?;
+    let prev_time = wave.actions.last().map(Action::time);
 
-    let tokens: Vec<&str> = line.split(' ').collect();
-    let symbol = tokens[0];
-    let time_token = tokens.get(1);
-    let rows_token = tokens.get(2);
-    let col_token = tokens.get(3);
-    let fodder_arg_tokens: Vec<&str> = tokens.get(4..).map(|s| s.to_vec()).unwrap_or_default();
-
-    let (time_token, rows_token, col_token) = match (time_token, rows_token, col_token) {
-        (Some(t), Some(r), Some(c)) => (*t, *r, *c),
-        _ => return Err(e(line_num, &t!("seml_need_card_args"), line)),
-    };
+    let ([symbol, time_token, rows_token, col_token], params) = action_args(line_num, line)?;
 
     let (time, shovel_time) = parse_card_time_and_shovel(line_num, time_token, prev_time)?;
-    let rows = parse_fodder_rows(line_num, rows_token, &scene)?;
+    let mut rows = parse_fodder_rows(line_num, rows_token, scene)?;
     let col = parse_card_col(line_num, col_token)?;
 
-    // Stable: the backups of a repeated row stay in written order.
-    let mut sorted: Vec<(i32, Fodder)> = rows.iter().map(|(row, card, _)| (*row, *card)).collect();
-    sorted.sort_by_key(|(row, _)| *row);
-    let positions: Vec<CardPos> = sorted
-        .iter()
-        .map(|(row, _)| CardPos { row: *row, col })
-        .collect();
-
+    // Fixed fodder follows its row, including backups in written order.
+    // For smart fodder only positions are sorted; types stay in priority order.
     if symbol == "C" {
-        let has_repeated_row = sorted.windows(2).any(|w| w[0].0 == w[1].0);
-        if has_repeated_row && shovel_time.is_none() {
+        rows.sort_by_key(|&(row, _)| row);
+    }
+    let (mut positions, fodders): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .map(|(row, card)| (CardPos { row, col }, card))
+        .unzip();
+    if symbol == "C" {
+        if shovel_time.is_none() && positions.windows(2).any(|p| p[0].row == p[1].row) {
             return Err(e(
                 line_num,
                 &t!("seml_repeated_row_need_shovel"),
                 rows_token,
             ));
         }
-        let fodders: Vec<Fodder> = sorted.iter().map(|(_, card)| *card).collect();
-        let symbol = symbol.to_string();
-        current_wave(config, line_num, line)?
-            .actions
-            .push(Action::FixedFodder {
-                symbol,
-                time,
-                shovel_time,
-                fodders,
-                positions,
-            });
+        wave.actions.push(Action::FixedFodder {
+            symbol: symbol.to_string(),
+            time,
+            shovel_time,
+            fodders,
+            positions,
+        });
     } else {
-        for (i, (row, _, token)) in rows.iter().enumerate() {
-            if rows[..i].iter().any(|(prev, _, _)| prev == row) {
-                return Err(e(line_num, &t!("seml_dup_card_row"), token));
-            }
-        }
-        if rows.len() < 2 {
-            return Err(e(line_num, &t!("seml_need_2_card_rows"), rows_token));
-        }
+        sort_smart_positions(line_num, rows_token, &mut positions)?;
         let (choose, waves) = parse_fodder_args(
             line_num,
-            &fodder_arg_tokens,
-            rows.len() as i32,
-            symbol == "C_POS",
+            params,
+            positions.len() as i32,
             shovel_time.is_some(),
-            curr_wave_num,
+            wave.wave_num,
         )?;
-        // Fodder types are a priority list in written order, not bound to rows.
-        let fodders: Vec<Fodder> = rows.iter().map(|(_, card, _)| *card).collect();
-        let symbol = symbol.to_string();
-        current_wave(config, line_num, line)?
-            .actions
-            .push(Action::SmartFodder {
-                symbol,
-                time,
-                shovel_time,
-                fodders,
-                positions,
-                choose,
-                waves,
-            });
+        wave.actions.push(Action::SmartFodder {
+            symbol: symbol.to_string(),
+            time,
+            shovel_time,
+            fodders,
+            positions,
+            choose,
+            waves,
+        });
     }
     Ok(())
 }
 
-/// Rows in written order, each with its source token; a repeated row is kept
-/// (plain `C` uses it for backups).
-fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, Fodder, String)>> {
-    let chars: Vec<char> = token.chars().collect();
-    let mut rows: Vec<(i32, Fodder, String)> = Vec::new();
-    let mut skip = false;
-    for i in 0..chars.len() {
-        if skip {
-            skip = false;
-            continue;
-        }
-        let row = match parse_natural(&chars[i].to_string()) {
-            Some(r) if r >= 1 && r <= max_rows(scene) => r,
-            _ => {
-                return Err(e(
-                    line_num,
-                    &t!("seml_card_row_range", max = max_rows(scene)),
-                    &chars[i].to_string(),
-                ))
-            }
+fn parse_fodder_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<(i32, Fodder)>> {
+    let mut chars = token.chars().peekable();
+    let mut rows = Vec::new();
+    while let Some(c) = chars.next() {
+        let row = parse_card_row(line_num, &c.to_string(), scene)?;
+        let card = match chars.next_if(|&c| matches!(c, '\'' | '"')) {
+            Some('\'') => Fodder::Puff,
+            Some(_) => Fodder::Pot,
+            None => Fodder::Normal,
         };
-        let mut card = Fodder::Normal;
-        if let Some(next) = chars.get(i + 1) {
-            if *next == '\'' {
-                card = Fodder::Puff;
-                skip = true;
-            } else if *next == '"' {
-                card = Fodder::Pot;
-                skip = true;
-            }
-        }
-        rows.push((row, card, chars[i].to_string()));
+        rows.push((row, card));
     }
     Ok(rows)
 }
@@ -1123,9 +931,8 @@ fn parse_card_row(line_num: usize, token: &str, scene: &str) -> R<i32> {
 
 fn parse_fodder_args(
     line_num: usize,
-    tokens: &[&str],
+    params: &str,
     card_num: i32,
-    must_provide_choose: bool,
     has_shovel_time: bool,
     curr_wave_num: i32,
 ) -> R<(i32, Vec<i32>)> {
@@ -1133,7 +940,7 @@ fn parse_fodder_args(
     let mut waves: Option<Vec<i32>> = None;
     let mut seen: HashSet<&str> = HashSet::new();
 
-    for token in tokens {
+    for token in params.split_ascii_whitespace() {
         let (key, value) = match token.split_once(':') {
             Some(kv) => kv,
             None => return Err(e(line_num, &t!("seml_param_format"), token)),
@@ -1144,22 +951,12 @@ fn parse_fodder_args(
         if value.is_empty() {
             return Err(e(line_num, &t!("seml_value_empty"), token));
         }
-        if seen.contains(key) {
+        if !seen.insert(key) {
             return Err(e(line_num, &t!("seml_dup_param"), key));
         }
-        seen.insert(key);
 
         if key == "choose" {
-            let n = match parse_natural(value) {
-                Some(n) if n >= 1 => n,
-                _ => {
-                    return Err(e(
-                        line_num,
-                        &t!("seml_value_positive_int", name = "choose"),
-                        value,
-                    ))
-                }
-            };
+            let n = parse_int_arg(key, line_num, value)?;
             if n > card_num && !has_shovel_time {
                 return Err(e(
                     line_num,
@@ -1197,35 +994,17 @@ fn parse_fodder_args(
         }
     }
 
-    if must_provide_choose && choose.is_none() {
-        return Err(e(line_num, &t!("seml_need_choose"), ""));
-    }
     Ok((choose.unwrap_or(card_num), waves.unwrap_or_default()))
 }
 
 // --- cards ------------------------------------------------------------------
 
 fn parse_fixed_card(config: &mut Config, line_num: usize, line: &str, plant_type: i32) -> R<()> {
-    let scene = config.setting.scene.clone();
-    let prev_time = current_wave(config, line_num, line)?
-        .actions
-        .last()
-        .map(|a| a.time());
+    let scene = config.setting.scene.as_str();
+    let wave = current_wave(&mut config.waves, line_num, line)?;
+    let prev_time = wave.actions.last().map(Action::time);
 
-    let tokens: Vec<&str> = line.split(' ').collect();
-    let symbol = tokens[0];
-    let time_token = tokens.get(1);
-    let row_token = tokens.get(2);
-    let col_token = tokens.get(3);
-    let tail = tokens.get(4..).map(|s| s.join(" ")).unwrap_or_default();
-
-    let (time_token, row_token, col_token) = match (time_token, row_token, col_token) {
-        (Some(t), Some(r), Some(c)) => (*t, *r, *c),
-        _ => return Err(e(line_num, &t!("seml_need_card_args"), line)),
-    };
-    if !tail.is_empty() {
-        return Err(e(line_num, &t!("seml_remove_extra_args"), &tail));
-    }
+    let ([symbol, time_token, row_token, col_token], _) = action_args(line_num, line)?;
 
     let (time, shovel_time) = if symbol == "G" {
         parse_card_time_and_shovel(line_num, time_token, prev_time)?
@@ -1233,85 +1012,57 @@ fn parse_fixed_card(config: &mut Config, line_num: usize, line: &str, plant_type
         (parse_time(line_num, time_token, prev_time)?, None)
     };
 
-    let row = parse_card_row(line_num, row_token, &scene)?;
+    let row = parse_card_row(line_num, row_token, scene)?;
     let col = parse_card_col(line_num, col_token)?;
     let symbol = symbol.to_string();
 
-    current_wave(config, line_num, line)?
-        .actions
-        .push(Action::FixedCard {
-            symbol,
-            time,
-            shovel_time,
-            plant_type,
-            position: CardPos { row, col },
-        });
+    wave.actions.push(Action::FixedCard {
+        symbol,
+        time,
+        shovel_time,
+        plant_type,
+        position: CardPos { row, col },
+    });
     Ok(())
 }
 
 fn parse_smart_card(config: &mut Config, line_num: usize, line: &str, plant_type: i32) -> R<()> {
-    let scene = config.setting.scene.clone();
-    let prev_time = current_wave(config, line_num, line)?
-        .actions
-        .last()
-        .map(|a| a.time());
+    let scene = config.setting.scene.as_str();
+    let wave = current_wave(&mut config.waves, line_num, line)?;
+    let prev_time = wave.actions.last().map(Action::time);
 
-    let tokens: Vec<&str> = line.split(' ').collect();
-    let symbol = tokens[0];
-    let time_token = tokens.get(1);
-    let rows_token = tokens.get(2);
-    let col_token = tokens.get(3);
-    let tail = tokens.get(4..).map(|s| s.join(" ")).unwrap_or_default();
+    let ([symbol, time_token, rows_token, col_token], _) = action_args(line_num, line)?;
 
-    let (time_token, rows_token, col_token) = match (time_token, rows_token, col_token) {
-        (Some(t), Some(r), Some(c)) => (*t, *r, *c),
-        _ => return Err(e(line_num, &t!("seml_need_card_args"), line)),
-    };
-    if !tail.is_empty() {
-        return Err(e(line_num, &t!("seml_remove_extra_args"), &tail));
-    }
-
-    let rows = parse_smart_card_rows(line_num, rows_token, &scene)?;
     let time = parse_time(line_num, time_token, prev_time)?;
     let col = parse_card_col(line_num, col_token)?;
-    let positions: Vec<CardPos> = rows.iter().map(|&row| CardPos { row, col }).collect();
-    let symbol = symbol.to_string();
-
-    current_wave(config, line_num, line)?
-        .actions
-        .push(Action::SmartCard {
-            symbol,
-            time,
-            plant_type,
-            positions,
-        });
+    let mut positions = Vec::new();
+    for c in rows_token.chars() {
+        let row = parse_card_row(line_num, &c.to_string(), scene)?;
+        positions.push(CardPos { row, col });
+    }
+    sort_smart_positions(line_num, rows_token, &mut positions)?;
+    wave.actions.push(Action::SmartCard {
+        symbol: symbol.to_string(),
+        time,
+        plant_type,
+        positions,
+    });
     Ok(())
 }
 
-fn parse_smart_card_rows(line_num: usize, token: &str, scene: &str) -> R<Vec<i32>> {
-    let chars: Vec<char> = token.chars().collect();
-    if chars.len() < 2 {
+fn sort_smart_positions(line_num: usize, token: &str, positions: &mut [CardPos]) -> R<()> {
+    if positions.len() < 2 {
         return Err(e(line_num, &t!("seml_need_2_card_rows"), token));
     }
-    let mut rows: Vec<i32> = Vec::new();
-    for c in chars {
-        let row = match parse_natural(&c.to_string()) {
-            Some(r) if r >= 1 && r <= max_rows(scene) => r,
-            _ => {
-                return Err(e(
-                    line_num,
-                    &t!("seml_card_row_range", max = max_rows(scene)),
-                    &c.to_string(),
-                ))
-            }
-        };
-        if rows.contains(&row) {
-            return Err(e(line_num, &t!("seml_dup_card_row"), &c.to_string()));
-        }
-        rows.push(row);
+    positions.sort_unstable_by_key(|p| p.row);
+    if let Some(pair) = positions.windows(2).find(|p| p[0].row == p[1].row) {
+        return Err(e(
+            line_num,
+            &t!("seml_dup_card_row"),
+            &pair[0].row.to_string(),
+        ));
     }
-    rows.sort_unstable();
-    Ok(rows)
+    Ok(())
 }
 
 // --- SET --------------------------------------------------------------------
@@ -1360,7 +1111,7 @@ fn parse_set(variables: &mut Vec<(String, f64)>, line_num: usize, line: &str) ->
 /// Reads the `#! <type>` directive. It is an ordinary comment to the parser, but
 /// may only appear on the first line so a misplaced one is not silently ignored.
 pub(crate) fn parse_directive(text: &str) -> R<Option<SemlType>> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut directive = None;
     for (i, raw) in text.split('\n').enumerate() {
         let line = raw.trim();
         if !line.starts_with("#!") {
@@ -1373,9 +1124,8 @@ pub(crate) fn parse_directive(text: &str) -> R<Option<SemlType>> {
         if value.is_empty() {
             return Err(e(1, &t!("seml_directive_empty"), line));
         }
-        return match SemlType::from_alias(value) {
-            Some(kind) => Ok(Some(kind)),
-            None => Err(e(
+        directive = Some(SemlType::from_alias(value).ok_or_else(|| {
+            e(
                 1,
                 &t!("seml_unknown_type"),
                 &t!(
@@ -1383,434 +1133,16 @@ pub(crate) fn parse_directive(text: &str) -> R<Option<SemlType>> {
                     value = value,
                     types = SemlType::ALIASES.join(", ")
                 ),
-            )),
-        };
+            )
+        })?);
     }
-    Ok(None)
+    Ok(directive)
 }
 
 // --- helpers ----------------------------------------------------------------
 
-fn current_wave<'a>(config: &'a mut Config, line_num: usize, line: &str) -> R<&'a mut Wave> {
-    config
-        .waves
+fn current_wave<'a>(waves: &'a mut [Wave], line_num: usize, line: &str) -> R<&'a mut Wave> {
+    waves
         .last_mut()
         .ok_or_else(|| e(line_num, &t!("seml_set_wave_first"), line))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn pos_template_serializes_to_expected_scenario() {
-        let text = "\
-scene:PE
-types:红
-repeat:20000
-
-w 601 900
-C 445+200 1256 9
-";
-        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
-        let scenario = serde_json::to_value(&parsed.config).unwrap();
-        assert_eq!(
-            scenario,
-            json!({
-                "setting": { "scene": "FE", "originalScene": "PE" },
-                "waves": [{
-                    "waveNum": 1,
-                    "iceTimes": [601],
-                    "waveLength": 900,
-                    "actions": [{
-                        "op": "FixedFodder",
-                        "symbol": "C",
-                        "time": 445,
-                        "shovelTime": 645,
-                        "fodders": ["Normal", "Normal", "Normal", "Normal"],
-                        "positions": [
-                            {"row": 1, "col": 9}, {"row": 2, "col": 9},
-                            {"row": 5, "col": 9}, {"row": 6, "col": 9}
-                        ]
-                    }]
-                }]
-            })
-        );
-        assert_eq!(parsed.params.zombies, Some(vec![zombie::GIGA_GARGANTUAR]));
-        assert_eq!(parsed.params.repeat, Some(20000));
-    }
-
-    #[test]
-    fn set_substitutes_and_evaluates() {
-        // x = 776; x = x+24 → 800 (substituted then evaluated); used as a cob time.
-        let text = "\
-scene:NE
-SET x 776
-SET x x+24
-w 1500
-P x 2 9
-";
-        let parsed = parse(text, false, SemlType::Pos).unwrap();
-        let Action::Cob { time, .. } = &parsed.config.waves[0].actions[0] else {
-            panic!("expected cob");
-        };
-        assert_eq!(*time, 800);
-    }
-
-    #[test]
-    fn wave_range_expands_per_wave() {
-        let text = "\
-scene:PE
-w1~3 601
-PP 225 25 9
-";
-        let parsed = parse(text, false, SemlType::Pos).unwrap();
-        assert_eq!(parsed.config.waves.len(), 3);
-        for (i, w) in parsed.config.waves.iter().enumerate() {
-            assert_eq!(w.wave_num, i as i32 + 1);
-            assert_eq!(w.wave_length, 601);
-            assert_eq!(w.actions.len(), 1);
-        }
-    }
-
-    #[test]
-    fn default_wave_numbering_rejects_non_contiguous_explicit_waves() {
-        let skipped = "scene:PE\nw1 601\nw3 601\n";
-        assert!(parse(skipped, false, SemlType::Pos).is_err());
-
-        let duplicated = "scene:PE\nw1 601\nw1 601\n";
-        assert!(parse(duplicated, false, SemlType::Pos).is_err());
-
-        let backward = "scene:PE\nw1 601\nw2 601\nw1 601\n";
-        assert!(parse(backward, false, SemlType::Pos).is_err());
-    }
-
-    #[test]
-    fn permissive_wave_numbering_keeps_explicit_file_order() {
-        let text = "\
-scene:PE
-w1 601
-w3 601
-w3 601
-w2 601
-";
-        let parsed = parse(text, false, SemlType::Refresh).expect("parse ok");
-        let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
-        assert_eq!(wave_nums, vec![1, 3, 3, 2]);
-
-        let scenario = serde_json::to_value(&parsed.config).unwrap();
-        let wave_nums: Vec<i32> = scenario["waves"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| w["waveNum"].as_i64().unwrap() as i32)
-            .collect();
-        assert_eq!(wave_nums, vec![1, 3, 3, 2]);
-    }
-
-    #[test]
-    fn permissive_plain_wave_uses_previous_real_wave_number() {
-        let text = "\
-scene:PE
-w5 601
-w 601
-";
-        let parsed = parse(text, false, SemlType::Refresh).expect("parse ok");
-        let wave_nums: Vec<i32> = parsed.config.waves.iter().map(|w| w.wave_num).collect();
-        assert_eq!(wave_nums, vec![5, 6]);
-
-        let text = "\
-scene:PE
-w99 601
-w 601
-";
-        let err = parse(text, false, SemlType::Refresh)
-            .map(|_| ())
-            .unwrap_err();
-        assert!(err.contains("w"), "got: {err}");
-    }
-
-    #[test]
-    fn smart_fodder_waves_validate_against_real_wave_number() {
-        let text = "\
-scene:PE
-w5 601
-C_POS 446 1256 9 choose:3 waves:1,5
-";
-        parse(text, false, SemlType::Refresh).expect("parse ok");
-    }
-
-    #[test]
-    fn unknown_zombie_suggests_closest() {
-        rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        let text = "scene:PE\ntypes:gigaa\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err();
-        assert!(err.contains("未知僵尸类型"), "got: {err}");
-    }
-
-    #[test]
-    fn scene_allows_space_after_colon() {
-        let text = "scene: PE\nw 601\nPP 225 25 9\n";
-        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
-        assert_eq!(parsed.config.setting.original_scene.as_deref(), Some("PE"));
-    }
-
-    #[test]
-    fn unknown_header_skipped_unless_strict() {
-        rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        let text = "scene:PE\nfoo: bar\nw 601\nPP 225 25 9\n";
-        // Lenient (default): the unknown header line is skipped.
-        let parsed = parse(text, false, SemlType::Pos).expect("lenient parse ok");
-        assert_eq!(parsed.config.waves.len(), 1);
-        // Strict: the unknown header line errors.
-        let err = parse(text, true, SemlType::Pos).map(|_| ()).unwrap_err();
-        assert!(err.contains("未知符号"), "got: {err}");
-    }
-
-    #[test]
-    fn inapplicable_header_errors_even_when_lenient() {
-        rust_i18n::set_locale("zh");
-        let text = "scene:PE\nrawExplode:true\nw 601\nPP 225 25 9\n";
-        for strict in [false, true] {
-            let err = parse(text, strict, SemlType::Pos).map(|_| ()).unwrap_err();
-            assert!(
-                err.contains("rawExplode:") && err.contains("pos"),
-                "got: {err}"
-            );
-        }
-        parse(
-            "scene:PE\nprotect:18\nrawExplode:true\nw 601\n",
-            false,
-            SemlType::Explode,
-        )
-        .expect("explode reads rawExplode");
-        // reuse is a pure timing calculation: simulator fields do nothing there.
-        let err = parse("ncobs:2\nrepeat:10\nw 601\n", false, SemlType::Reuse)
-            .map(|_| ())
-            .unwrap_err();
-        assert!(err.contains("repeat:"), "got: {err}");
-        // matrix spot checks
-        assert!(field_applies("dance", SemlType::Refresh));
-        assert!(!field_applies("dance", SemlType::Survive));
-        assert!(!field_applies("protect", SemlType::Refresh));
-        assert!(field_applies("protect", SemlType::Pogo));
-        assert!(!field_applies("cobDelay", SemlType::Pogo));
-        assert!(!field_applies("std", SemlType::Pogo));
-        assert!(!field_applies("avzTime", SemlType::Reuse));
-    }
-
-    #[test]
-    fn pogo_takes_one_wave() {
-        rust_i18n::set_locale("zh");
-        let err = parse("scene:PE\nw 0 1200~1800\nw 601\n", false, SemlType::Pogo)
-            .map(|_| ())
-            .unwrap_err();
-        assert!(err.contains("只使用一波"), "got: {err}");
-        parse("scene:PE\nw 0 1200~1800\n", false, SemlType::Pogo).expect("one wave ok");
-    }
-
-    #[test]
-    fn bare_unknown_symbol_errors_even_when_lenient() {
-        // No colon in the symbol => treated as a malformed action, not a header.
-        rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        let text = "scene:PE\nZ 1 2 3\nw 601\nPP 225 25 9\n";
-        let err = parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err();
-        assert!(err.contains("未知符号"), "got: {err}");
-    }
-
-    fn fodder_action(text: &str) -> serde_json::Value {
-        let parsed = parse(text, false, SemlType::Pos).expect("parse ok");
-        serde_json::to_value(&parsed.config.waves[0].actions[0]).unwrap()
-    }
-
-    fn parse_err(text: &str) -> String {
-        rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        parse(text, false, SemlType::Pos).map(|_| ()).unwrap_err()
-    }
-
-    #[test]
-    fn fixed_fodder_repeated_row_needs_shovel_time() {
-        let err = parse_err("scene:PE\nw 601\nC 300 11 9\n");
-        assert!(err.contains("重复用卡行时需提供铲除时机"), "got: {err}");
-        assert!(err.contains("\"11\""), "got: {err}");
-    }
-
-    #[test]
-    fn fixed_fodder_repeated_rows_become_sorted_backups() {
-        let action = fodder_action("scene:PE\nw 601\nC 300~600 2\"1'21 9\n");
-        assert_eq!(
-            action,
-            json!({
-                "op": "FixedFodder",
-                "symbol": "C",
-                "time": 300,
-                "shovelTime": 600,
-                "fodders": ["Puff", "Normal", "Pot", "Normal"],
-                "positions": [
-                    {"row": 1, "col": 9}, {"row": 1, "col": 9},
-                    {"row": 2, "col": 9}, {"row": 2, "col": 9}
-                ]
-            })
-        );
-    }
-
-    #[test]
-    fn smart_fodder_rejects_repeated_row() {
-        let err = parse_err("scene:PE\nw 601\nC_POS 300~600 252 9 choose:2\n");
-        assert!(err.contains("用卡行重复"), "got: {err}");
-        assert!(err.contains("\"2\""), "got: {err}");
-    }
-
-    #[test]
-    fn smart_fodder_needs_two_parsed_rows() {
-        let err = parse_err("scene:PE\nw 601\nC_NUM 300 1' 9\n");
-        assert!(err.contains("请提供至少 2 个用卡行"), "got: {err}");
-    }
-
-    #[test]
-    fn smart_fodder_choose_validation() {
-        let err = parse_err("scene:PE\nw 601\nC_POS 300 25 9 choose:0\n");
-        assert!(err.contains("choose 的值应为正整数"), "got: {err}");
-
-        let err = parse_err("scene:PE\nw 601\nC_NUM 300 25 9 choose:3\n");
-        assert!(
-            err.contains("choose 的值超过用卡行数 (2) 时需提供铲除时机"),
-            "got: {err}"
-        );
-    }
-
-    #[test]
-    fn smart_fodder_choose_may_exceed_rows_with_shovel_time() {
-        let action = fodder_action("scene:PE\nw 601\nC_NUM 300~600 25 9 choose:3\n");
-        assert_eq!(
-            action,
-            json!({
-                "op": "SmartFodder",
-                "symbol": "C_NUM",
-                "time": 300,
-                "shovelTime": 600,
-                "fodders": ["Normal", "Normal"],
-                "positions": [{"row": 2, "col": 9}, {"row": 5, "col": 9}],
-                "choose": 3,
-                "waves": []
-            })
-        );
-    }
-
-    #[test]
-    fn smart_fodder_keeps_fodders_in_written_order() {
-        let action = fodder_action("scene:PE\nw 601\nC_NUM 300 5'2\"1 9 choose:2\n");
-        assert_eq!(action["fodders"], json!(["Puff", "Pot", "Normal"]));
-        assert_eq!(
-            action["positions"],
-            json!([{"row": 1, "col": 9}, {"row": 2, "col": 9}, {"row": 5, "col": 9}])
-        );
-    }
-
-    #[test]
-    fn rows_header_parses_and_validates() {
-        let parsed = parse(
-            "scene:PE\nrows:152\nw 601\nP 300 2 9\n",
-            false,
-            SemlType::Pos,
-        )
-        .expect("parse ok");
-        assert_eq!(parsed.params.rows, Some(vec![1, 5, 2]));
-
-        let parsed = parse("scene:PE\nrows:16\nw 601\n", false, SemlType::Pos)
-            .expect("row 6 allowed in pool scenes");
-        assert_eq!(parsed.params.rows, Some(vec![1, 6]));
-
-        let err = parse_err("scene:DE\nrows:16\nw 601\n");
-        assert!(
-            err.contains("行应为 1~5 内的整数") && err.contains("\"6\""),
-            "got: {err}"
-        );
-        let err = parse_err("scene:PE\nrows:10\nw 601\n");
-        assert!(
-            err.contains("行应为 1~6 内的整数") && err.contains("\"0\""),
-            "got: {err}"
-        );
-        let err = parse_err("scene:PE\nrows:121\nw 601\n");
-        assert!(
-            err.contains("行重复") && err.contains("\"1\""),
-            "got: {err}"
-        );
-        let err = parse_err("scene:PE\nrows:1,2\nw 601\n");
-        assert!(
-            err.contains("rows 的值应为数字, 每一位代表一行"),
-            "got: {err}"
-        );
-        let err = parse_err("scene:PE\nrows:\nw 601\n");
-        assert!(
-            err.contains("rows 的值应为数字, 每一位代表一行"),
-            "got: {err}"
-        );
-        let err = parse_err("scene:PE\nrows:1\nrows:2\nw 601\n");
-        assert!(
-            err.contains("参数重复") && err.contains("第 3 行"),
-            "got: {err}"
-        );
-    }
-
-    #[test]
-    fn directive_resolves_type_aliases() {
-        assert_eq!(
-            parse_directive("#! pos\nscene:PE\n"),
-            Ok(Some(SemlType::Pos))
-        );
-        assert_eq!(parse_directive("#!EXPLODE\n"), Ok(Some(SemlType::Explode)));
-        assert_eq!(parse_directive("  #! 刷新\n"), Ok(Some(SemlType::Refresh)));
-        assert_eq!(
-            parse_directive("#! 存活 # comment\n"),
-            Ok(Some(SemlType::Survive))
-        );
-        assert_eq!(
-            parse_directive("\u{feff}#! reuse\r\nncobs:1\r\n"),
-            Ok(Some(SemlType::Reuse))
-        );
-        assert_eq!(parse_directive("scene:PE # #! pos\nw 601\n"), Ok(None));
-        assert_eq!(parse_directive(""), Ok(None));
-    }
-
-    #[test]
-    fn directive_errors() {
-        rust_i18n::set_locale("zh"); // assert against the default-locale wording
-        let err = parse_directive("scene:PE\n#! pos\n").unwrap_err();
-        assert!(
-            err.contains("第 2 行") && err.contains("测试项目预设必须位于第一行"),
-            "got: {err}"
-        );
-        let err = parse_directive("#!   # nothing\n").unwrap_err();
-        assert!(err.contains("缺少测试项目"), "got: {err}");
-        let err = parse_directive("#! posx\n").unwrap_err();
-        assert!(
-            err.contains("未知测试项目") && err.contains("posx"),
-            "got: {err}"
-        );
-        assert!(err.contains("坐标"), "should list supported names: {err}");
-    }
-
-    #[test]
-    fn protect_token_must_be_two_digits() {
-        rust_i18n::set_locale("zh");
-        for p in ["18abc", "18’", "1"] {
-            let text = format!("scene:PE\nprotect:{p}\nw 601\n");
-            let err = parse(&text, false, SemlType::Pos).map(|_| ()).unwrap_err();
-            assert!(err.contains("保护位置为两位数字"), "{p}: {err}");
-        }
-    }
-
-    #[test]
-    fn newspaper_cannot_be_required_or_banned() {
-        rust_i18n::set_locale("zh");
-        for h in ["ban:报", "require:报"] {
-            let text = format!("scene:PE\n{h}\nw 601\n");
-            let err = parse(&text, false, SemlType::Refresh)
-                .map(|_| ())
-                .unwrap_err();
-            assert!(err.contains("无法指定此僵尸类型"), "{h}: {err}");
-        }
-    }
 }

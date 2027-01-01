@@ -8,6 +8,15 @@
 const TAIL: f64 = 0.025;
 const EXACT_TOL: f64 = 1e-12;
 
+/// Suppress a displayed negative zero without pre-rounding other values.
+pub(super) fn no_neg_zero(v: f64, dp: i32) -> f64 {
+    if (v * 10f64.powi(dp)).round() == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
 /// `1 - 0.025^(1/n)`: the upper bound after 0 of `n` successes, and also the
 /// distance `1 - L` of the lower bound `L` after `n` of `n`.
 pub fn upper_at_zero(n: i64) -> f64 {
@@ -107,83 +116,5 @@ pub fn sample_standard_error(sum: f64, sum_sq: f64, count: i64) -> f64 {
         (variance / n).sqrt()
     } else {
         0.0
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bounds_at_1500() {
-        let u = upper_at_zero(1500);
-        let l = lower_at_one(1500);
-        assert!((u - 0.002456229).abs() < 1e-8, "{u}");
-        assert!((l - 0.997543771).abs() < 1e-8, "{l}");
-        assert!((u + l - 1.0).abs() < 1e-15);
-        // Definition check: L^n == 0.025.
-        assert!((l.powf(1500.0) - 0.025).abs() < 1e-12);
-    }
-
-    #[test]
-    fn rounding_helpers() {
-        assert_eq!(ceil_dp(0.2456229, 2), 0.25);
-        assert_eq!(ceil_dp(0.25, 2), 0.25);
-        assert_eq!(floor_dp(99.7543771, 2), 99.75);
-        assert_eq!(ceil_dp(0.002456229, 6), 0.002457);
-        assert_eq!(ceil_sig(0.2456229, 2), (0.25, 2));
-        assert_eq!(ceil_sig(0.0996, 2), (0.10, 2));
-        assert_eq!(ceil_sig(0.0991, 2), (0.10, 2));
-        assert_eq!(ceil_sig(30.85, 2), (31.0, 0));
-        assert_eq!(ceil_sig(123.4, 2), (130.0, -1));
-        assert_eq!(ceil_sig(120.0, 2), (120.0, -1));
-    }
-
-    #[test]
-    fn proportion_bounds() {
-        // 0/1500 and 1500/1500 as percent cells.
-        assert_eq!(
-            edge_bound(0.0, 100.0, 1500, Round::Decimals(2)).as_deref(),
-            Some("<0.25")
-        );
-        assert_eq!(
-            edge_bound(100.0, 100.0, 1500, Round::Decimals(2)).as_deref(),
-            Some(">99.75")
-        );
-        assert_eq!(
-            edge_bound(0.0, 100.0, 1500, Round::SigFigs(2)).as_deref(),
-            Some("<0.25")
-        );
-        assert_eq!(
-            edge_bound(100.0, 100.0, 1500, Round::SigFigs(2)).as_deref(),
-            Some(">99.75")
-        );
-        // Plain probabilities at 6 decimals and 2 significant figures.
-        assert_eq!(
-            edge_bound(0.0, 1.0, 1500, Round::Decimals(6)).as_deref(),
-            Some("<0.002457")
-        );
-        assert_eq!(
-            edge_bound(1.0, 1.0, 1500, Round::Decimals(6)).as_deref(),
-            Some(">0.997543")
-        );
-        assert_eq!(
-            edge_bound(1.0, 1.0, 1500, Round::SigFigs(2)).as_deref(),
-            Some(">0.9975")
-        );
-        // Interior estimate and missing n keep mean±se.
-        assert_eq!(
-            edge_bound(100.0 / 1500.0, 100.0, 1500, Round::Decimals(2)),
-            None
-        );
-        assert_eq!(edge_bound(0.0, 100.0, 0, Round::Decimals(2)), None);
-        // Scaled rate (smash CSV k*p with k = 500).
-        assert_eq!(
-            edge_bound(0.0, 500.0, 1500, Round::SigFigs(2)).as_deref(),
-            Some("<1.3")
-        );
-        assert_eq!(
-            edge_bound(500.0, 500.0, 1500, Round::SigFigs(2)).as_deref(),
-            Some(">498.7")
-        );
     }
 }

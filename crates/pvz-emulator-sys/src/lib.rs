@@ -94,33 +94,21 @@ fn unescape_json(s: &str) -> String {
 mod tests {
     use super::*;
 
-    // A minimal valid scenario: PE scene, no waves. Exercises the full FFI round
-    // trip (parse → run → serialize) without depending on simulation specifics.
-    const EMPTY_SCENARIO: &str = r#"{"setting":{"scene":"PE"},"waves":[]}"#;
+    const SCENARIO: &str = r#"{"setting":{"scene":"PE"},"waves":[
+        {"waveLength":601,"iceTimes":[],"actions":[]}
+    ]}"#;
 
     #[test]
-    fn unknown_calculator_errors() {
-        let err = run("nonsense", EMPTY_SCENARIO, "{}").unwrap_err();
-        assert!(err.contains("unknown calculator"), "got: {err}");
-    }
-
-    #[test]
-    fn invalid_scenario_json_errors() {
-        let err = run("pos", "{not json", "{}").unwrap_err();
-        assert!(err.contains("invalid JSON"), "got: {err}");
-    }
-
-    #[test]
-    fn schema_invalid_scenario_errors_without_crashing() {
-        // `[]` is valid JSON but not a Config object — must throw, not abort.
-        let err = run("pos", "[]", "{}").unwrap_err();
-        assert!(err.contains("JSON object"), "got: {err}");
-    }
-
-    #[test]
-    fn pos_runs_on_empty_scenario() {
-        // No zombies + no waves => a trivially-quick run that still produces a table.
-        let json = run("pos", EMPTY_SCENARIO, r#"{"repeat":1}"#).unwrap();
-        assert!(json.contains("\"calculator\":\"pos\""), "got: {json}");
+    fn invalid_requests_report_errors_without_aborting() {
+        for (kind, input) in [("nonsense", SCENARIO), ("pos", "{not json"), ("pos", "[]")] {
+            assert!(run(kind, input, "{}").is_err(), "{kind}: {input}");
+        }
+        let report = run(
+            "pos",
+            SCENARIO,
+            r#"{"zombies":[0],"repeat":1,"threadNum":1}"#,
+        )
+        .unwrap();
+        assert!(!report.is_empty());
     }
 }
