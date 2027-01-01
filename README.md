@@ -4,7 +4,8 @@
 
 ## 安装与使用
 
-PyPI 包名为 `puc-cli`，命令为 `puc`。预编译包面向 Windows x86-64、Linux x86-64（glibc 2.28 及以上）和搭载 Apple 芯片的 macOS。
+PyPI 包名为 `puc-cli`，命令为 `puc`。预编译包面向 Windows（32 位 x86 和 64 位 x86-64）、Linux x86-64（glibc 2.28 及以上）和搭载 Apple 芯片的 macOS。
+在 Windows 上从 PyPI 安装时，安装工具会按所用 Python 的位数选择对应的包。
 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，用以下命令安装并查看求解示例。
 
 ```sh
@@ -16,6 +17,7 @@ puc docs examples
 用 `uv tool upgrade puc-cli` 更新。若安装后找不到 `puc`，运行 `uv tool update-shell` 后重新打开终端。
 只想试用时可直接运行 `uvx --from puc-cli puc coord 400`。
 也可从 [GitHub Releases](https://github.com/AsmVsZombies/puc/releases) 下载对应平台的压缩包，解压后直接运行 `puc`。
+下载独立版 `puc.exe` 时，32 位 Windows 选文件名含 `i686-pc-windows-msvc` 的压缩包，64 位 Windows 选 `x86_64-pc-windows-msvc`。
 
 ### 接入 MCP
 
