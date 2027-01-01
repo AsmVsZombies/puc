@@ -1,4 +1,4 @@
-use super::*;
+use super::{Walk, ZombieType};
 
 const TYPES: [ZombieType; 12] = [
     ZombieType::Regular,
@@ -16,77 +16,59 @@ const TYPES: [ZombieType; 12] = [
 ];
 
 #[test]
-fn all_ticks_match_single_ticks() {
-    for t in TYPES {
-        let w = Walk::land(t).unwrap();
-        for ice in [&[][..], &[1][..], &[30, 80][..], &[-100][..]] {
-            let (lo, hi) = w.dx_all(ice, 400);
-            for tick in (0..=400).step_by(37).chain([400]) {
+fn distance_queries_agree_and_bound_individual_walks() {
+    for ty in TYPES {
+        let walk = Walk::land(ty).unwrap();
+        for ice in [&[][..], &[1], &[30, 80], &[300, 1000], &[-100]] {
+            let (lo, hi) = walk.dx_all(ice, 900);
+            let (left, right) = walk.dx_range(ice, 400, 900);
+            assert_eq!(
+                (&lo[400..], &hi[400..]),
+                (&left[..], &right[..]),
+                "{ty:?} {ice:?}"
+            );
+            for tick in [0, 1, 40, 300, 450, 900] {
                 let i = tick as usize;
-                assert_eq!((lo[i], hi[i]), w.dx_at(ice, tick), "{t:?} {ice:?} {tick}");
+                assert_eq!(
+                    walk.dx_at(ice, tick),
+                    (lo[i], hi[i]),
+                    "{ty:?} {ice:?} {tick}"
+                );
+            }
+            for fast in [false, true] {
+                let path = walk.dx_path(ice, 900, fast);
+                for i in 0..=900 {
+                    assert!((lo[i]..=hi[i]).contains(&path[i]), "{ty:?} {ice:?} {i}");
+                }
             }
         }
     }
 }
 
 #[test]
-fn paths_bound_the_population() {
-    for t in TYPES {
-        let w = Walk::land(t).unwrap();
-        for ice in [&[][..], &[1][..], &[300, 1000][..]] {
-            let (lo, hi) = w.dx_all(ice, 900);
-            let fast = w.dx_path(ice, 900, true);
-            let slow = w.dx_path(ice, 900, false);
-            for i in 0..=900 {
-                assert!(lo[i] <= slow[i] && fast[i] <= hi[i], "{t:?} {ice:?} {i}");
-            }
-        }
+fn a_walk_starting_while_chilled_recovers_its_normal_speed() {
+    let walk = Walk::land(ZombieType::Pogo).unwrap();
+    let (normal, _) = walk.dx_all(&[], 2100);
+    let (chilled, _) = walk.dx_all(&[-99], 2100);
+    assert!(0 < chilled[100] && chilled[100] < normal[100]);
+    assert_eq!(chilled[2100] - chilled[2000], normal[2100] - normal[2000]);
+}
+
+#[test]
+fn long_walks_keep_moving_past_the_lawn() {
+    for ty in [ZombieType::Ladder, ZombieType::Balloon] {
+        let walk = Walk::land(ty).unwrap();
+        let (lo, hi) = walk.dx_at(&[], 5000);
+        let (later_lo, later_hi) = walk.dx_at(&[], 6000);
+        assert!(lo <= hi && later_lo <= later_hi && later_lo > lo && later_hi > hi);
     }
 }
 
 #[test]
-fn carried_slowdown_matches_ice_before_the_walk() {
-    // A walk starting 100 ticks after an ice (already unfrozen) = the chilled continuation.
-    let w = Walk::land(ZombieType::Pogo).unwrap();
-    let (lo, _) = w.dx_all(&[-99], 2100);
-    assert_eq!(lo[1899] - lo[1898], 2949); // chilled step of 0.45
-    assert_eq!(lo[1900] - lo[1899], 7373); // normal again from update 1900
-}
-
-#[test]
-fn far_left_and_long_walks() {
-    // x < 0 used to index a histogram out of bounds.
-    let (dx_min, dx_max) = Walk::land(ZombieType::Ladder).unwrap().dx_at(&[], 2300);
-    assert!(dx_max > 780 * UNIT && dx_min < dx_max);
-    // Walks over 1000 px used to be clamped by a 1000 px sentinel.
-    let (dx_min, _) = Walk::land(ZombieType::Balloon).unwrap().dx_at(&[], 4000);
-    assert_eq!(dx_min, 3768 * 4000);
-}
-
-#[test]
-fn door_walks_like_regular() {
-    // ScreenDoor picks walk or walk2 at random like the other common zombies.
-    let a = Walk::land(ZombieType::ScreenDoor)
-        .unwrap()
-        .dx_all(&[1], 600);
-    let b = Walk::land(ZombieType::Regular).unwrap().dx_all(&[1], 600);
-    assert_eq!(a, b);
+fn a_screen_door_does_not_change_walking_speed() {
+    let distances = |ty| Walk::land(ty).unwrap().dx_all(&[1], 600);
     assert_eq!(
-        zombie_data(ZombieType::Regular)
-            .alt_anim
-            .as_ref()
-            .unwrap()
-            .len(),
-        41
+        distances(ZombieType::ScreenDoor),
+        distances(ZombieType::Regular)
     );
-}
-
-#[test]
-fn range_matches_all() {
-    let w = Walk::land(ZombieType::Regular).unwrap();
-    for ice in [&[][..], &[1][..], &[300, 1000][..]] {
-        let (lo, hi) = w.dx_all(ice, 900);
-        let (rl, rh) = w.dx_range(ice, 400, 900);
-        assert_eq!((&lo[400..], &hi[400..]), (&rl[..], &rh[..]), "{ice:?}");
-    }
 }

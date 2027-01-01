@@ -1,33 +1,37 @@
 //! Calculators ported from 万能表 (universal table): coord, time, extreme, ipp.
-//! Each sheet is lookups over the `positions` model plus geometry; we reproduce the
-//! cell arithmetic directly. Functions print an aligned table to stdout and return
+//! Each query combines the `positions` model with the game's hit geometry.
+//! Functions print an aligned table to stdout and return
 //! `Result<(), String>` (the `Err` message is printed as `error: ...` by `main`).
 
 pub mod coord;
 pub mod extreme;
+mod geometry;
 pub mod ipp;
 pub mod time;
 
+use crate::{game, variants};
 use clap::ValueEnum;
+use std::ops::RangeInclusive;
 
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum Wave {
     Normal,
     Flag,
 }
 
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum ExplodeKind {
     Cob,
     Doom,
 }
 
 impl ExplodeKind {
-    /// Explosion radius in px. Shared by `coord` and `time` so they can't drift.
-    pub fn radius(self) -> f64 {
+    fn radius(self) -> i32 {
         match self {
-            ExplodeKind::Cob => 115.0,
-            ExplodeKind::Doom => 250.0,
+            ExplodeKind::Cob => game::COB_RADIUS,
+            ExplodeKind::Doom => game::DOOM_RADIUS,
         }
     }
 
@@ -45,13 +49,14 @@ impl ExplodeKind {
     /// (cob 1 → 3 rows total; doom 3 → 7 rows total).
     pub fn hit_span(self) -> i32 {
         match self {
-            ExplodeKind::Cob => 1,
-            ExplodeKind::Doom => 3,
+            ExplodeKind::Cob => game::COB_HIT_RANGE,
+            ExplodeKind::Doom => game::DOOM_HIT_RANGE,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum SceneArg {
     /// 前院（5 行）
     De,
@@ -59,6 +64,40 @@ pub enum SceneArg {
     Pe,
     /// 屋顶（5 行）
     Re,
+}
+
+impl SceneArg {
+    pub(crate) fn row_count(self) -> i32 {
+        match self {
+            Self::Pe => 6,
+            Self::De | Self::Re => 5,
+        }
+    }
+}
+
+/// Explicitly requested targets must be possible in at least one queried lane.
+/// For an unfiltered query, omit impossible targets instead.
+fn select_targets(
+    zombies: Option<&str>,
+    scene: SceneArg,
+    wave: Wave,
+    lanes: RangeInclusive<i32>,
+) -> Result<Vec<&'static variants::Variant>, String> {
+    let mut selected = variants::select(zombies)?;
+    let possible =
+        |v: &&variants::Variant| lanes.clone().any(|lane| v.can_appear(scene, wave, lane));
+    if zombies.is_some() {
+        if let Some(v) = selected.iter().find(|v| !possible(v)) {
+            return Err(if v.hypothetical_only() {
+                t!("calc_hypothetical_zombie", zombie = v.key).to_string()
+            } else {
+                t!("calc_impossible_zombie", zombie = v.key).to_string()
+            });
+        }
+    } else {
+        selected.retain(possible);
+    }
+    Ok(selected)
 }
 
 /// Parse `--ice` ("t1,t2,..."): AvZ effect ticks on the zombie's own wave clock, >= 0 and
@@ -97,21 +136,6 @@ pub fn parse_x_override(s: &str) -> Result<(i32, i32), String> {
     }
 }
 
-/// Equivalent-y offsets to test for a variant. A jumping pogo's hit box sits 9..=49 px
-/// above its standing position (emulator pogo.cpp: dy = 40*f + 9), so both ends are
-/// checked and the worse one decides; other variants have a single offset of 0.
-pub fn jump_offsets(key: &str) -> &'static [f64] {
-    match key {
-        "pogo" => &[-9.0, -49.0],
-        _ => &[0.0],
-    }
-}
-
-/// MEDIAN(a,b,c) — clamps `c` into `[min(a,b), max(a,b)]`.
-pub fn median(a: f64, b: f64, c: f64) -> f64 {
-    a + b + c - a.min(b).min(c) - a.max(b).max(c)
-}
-
 /// Format a landing-column value the way the sheet does (multiples of 1/80), trimming zeros.
 pub fn fmt_col(x: f64) -> String {
     let s = format!("{:.4}", x);
@@ -119,11 +143,6 @@ pub fn fmt_col(x: f64) -> String {
     s.to_string()
 }
 
-/// Format an inclusive landing-column range, or a marker when empty.
-pub fn fmt_range(lo: f64, hi: f64) -> String {
-    if lo > hi + 1e-9 {
-        "—".to_string()
-    } else {
-        format!("{}~{}", fmt_col(lo), fmt_col(hi))
-    }
+fn fmt_pixel(x: i32) -> String {
+    fmt_col(x as f64 / game::COL_WIDTH as f64)
 }

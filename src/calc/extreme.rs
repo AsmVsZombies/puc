@@ -9,6 +9,8 @@
 //! `ice` ticks apply to every segment on its own clock.
 
 use super::fmt_col;
+use super::geometry::{garg_hit, garg_safe};
+use crate::game::Scene;
 use crate::positions;
 use crate::zmc::{self, ZombieType};
 use clap::ValueEnum;
@@ -70,7 +72,7 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32], ice: &[i32]) -> Result<(
         })
         .sum();
     // The game's f32 x.
-    let coord = (r - total) as f32 as f64;
+    let coord = (r - total) as f32;
 
     let mut line = format!(
         "extreme {} type={} walk={} coord={}",
@@ -80,7 +82,7 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32], ice: &[i32]) -> Result<(
             .map(|t| t.to_string())
             .collect::<Vec<_>>()
             .join(","),
-        fmt_col(coord),
+        fmt_col(coord as f64),
     );
     if !ice.is_empty() {
         let s: Vec<String> = ice.iter().map(|t| t.to_string()).collect();
@@ -88,20 +90,17 @@ pub fn run(speed: Speed, ty: ExtremeType, walk: &[i32], ice: &[i32]) -> Result<(
     }
     // Safe landing columns are garg-specific defense geometry; ladder/jack get coordinate only.
     if ty == ExtremeType::Garg {
-        let c = coord.trunc();
         match speed {
             Speed::Slow => {
-                // (rightmost cob that still hits the row above): (coord - dist)/80
                 line.push_str(&format!(
                     " two_rows={} three_rows_pe={} three_rows_de={}",
-                    fmt_col((c - 125.0) / 80.0), // 收两行
-                    fmt_col((c - 118.0) / 80.0), // 后院收三行
-                    fmt_col((c - 111.0) / 80.0), // 前院收三行
+                    garg_hit(coord, Scene::PE, false),
+                    garg_hit(coord, Scene::PE, true),
+                    garg_hit(coord, Scene::DE, true),
                 ));
             }
             Speed::Fast => {
-                line.push_str(&format!(" just_safe={}", fmt_col((c - 126.0) / 80.0)));
-                // 正好不伤
+                line.push_str(&format!(" just_safe={}", garg_safe(coord)));
             }
         }
     }

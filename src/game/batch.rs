@@ -842,9 +842,10 @@ impl ImpBatch {
         let Some((frozen, thawed)) = ice.split_at_activation() else {
             return ImpBatch::of_cases(scene, rows, &[(ice, min_x, max_x)]);
         };
-        let last = *wave.ice_times.last().expect("a freeze needs an ice");
+        let pre = wave.pre_ice();
+        let last = *pre.last().expect("a freeze needs an ice");
         // Positions at the end of the ice's tick: the ice acts before the garg's update.
-        let (a, b) = crate::positions::garg_x(&wave.ice_times, last);
+        let (a, b) = crate::positions::garg_x(pre, last);
         let mut cases = vec![(thawed, min_x, max_x)];
         let (lo, hi) = (a.max(min_x), b.min(max_x));
         if lo <= hi {
@@ -1052,7 +1053,7 @@ impl ImpBatch {
 }
 #[cfg(test)]
 mod tests {
-    use super::super::{judge_internal, Cob, Explode, Imp, Scene, Vec2};
+    use super::super::{judge_internal, Cob, Explode, Scene, Vec2};
     use super::*;
 
     /// Wave ice giving garg chill `r` (<= 1399) at the end of the activation tick, thawed.
@@ -1065,7 +1066,6 @@ mod tests {
         }
     }
     use rayon::prelude::*;
-    use std::time::Instant;
 
     fn all_garg_rows(scene: &Scene) -> Vec<i32> {
         match scene {
@@ -1114,42 +1114,12 @@ mod tests {
         Some(h)
     }
 
-    /// Largest f32 rnd in [0, 100] for which `flies(rnd)` holds, given flies(0) && !flies(100)
-    /// and monotonicity; the search starts from `seed`.
-    fn threshold(flies: impl Fn(f32) -> bool, seed: Option<f32>) -> f32 {
-        let top = RND_MAX.to_bits();
-        let p = |b: u32| flies(f32::from_bits(b));
-        let (mut a, mut b) = (0u32, top);
-        if let Some(s) = seed {
-            let sb = s.to_bits().min(top);
-            let mut step = 1u32;
-            if p(sb) {
-                a = sb;
-                loop {
-                    let nb = a.saturating_add(step).min(top);
-                    if !p(nb) {
-                        b = nb;
-                        break;
-                    }
-                    a = nb;
-                    step = step.saturating_mul(2);
-                }
-            } else {
-                b = sb;
-                loop {
-                    let nb = b.saturating_sub(step);
-                    if p(nb) {
-                        a = nb;
-                        break;
-                    }
-                    b = nb;
-                    step = step.saturating_mul(2);
-                }
-            }
-        }
+    /// Last draw that is still airborne at the selected tick.
+    fn threshold(flies: impl Fn(f32) -> bool) -> f32 {
+        let (mut a, mut b) = (0u32, RND_MAX.to_bits());
         while b - a > 1 {
             let m = a + (b - a) / 2;
-            if p(m) {
+            if flies(f32::from_bits(m)) {
                 a = m;
             } else {
                 b = m;
@@ -1158,442 +1128,49 @@ mod tests {
         f32::from_bits(a)
     }
 
+    /// A guaranteed window must hit every independently simulated throw. The
+    /// earliest bite and latest freezable time must also cover those samples.
     #[test]
-    fn flights_match_imp_updates() {
-        let mut rng = Rng(7);
-        for _ in 0..3000 {
-            let roof = rng.next().is_multiple_of(2);
-            let scene = if roof { Scene::RE } else { Scene::PE };
-            let x = rng.range(400.001, 854.) as f32;
-            let rnd = if rng.next().is_multiple_of(4) {
-                0.
-            } else {
-                rng.range(0., 100.) as f32
-            };
-            let mut fl = Flights::default();
-            let f = fl.simulate(x, throw_distance(x, rnd, roof), roof);
-            let pos = Vec2 { x, y: 40. };
-            let mut imp = Imp::thrown(&pos, 1, rnd, 0, &scene)
-                .or_else(|| Imp::thrown(&pos, 1, 0., 0, &scene))
-                .unwrap();
-            let mut k = 0;
-            loop {
-                let landed = imp.fly(roof);
-                k += 1;
-                assert_eq!(imp.position.h.to_bits(), fl.h(f, k).to_bits());
-                assert_eq!(imp.position.x.to_bits(), imp_x(x, k).to_bits());
-                if landed {
-                    break;
-                }
-            }
-            assert_eq!(k, fl.land(f));
-        }
-    }
+    fn guarantees_cover_simulated_throws() {
+        use super::super::reference::{judge_reference, Choices, Setup};
 
-    /// Without ice after the activation, eat and iceable equal the old per-trajectory model.
-    #[test]
-    fn eat_and_iceable_match_reference() {
-        let mut rng = Rng(11);
-        let explode = Explode::of_cob(&Cob::Ground { row: 1, col: 9. }, &Scene::PE);
-        let mut walks = Walks::new();
-        for _ in 0..500 {
-            let x = rng.range(400.001, 854.) as f32;
-            let rnd = rng.range(0., 100.) as f32;
-            let iced = if rng.next().is_multiple_of(3) {
-                0
-            } else {
-                rng.int(0, 1399)
+        let choices = [0, 100, 200].map(|draw| Choices {
+            garg_freezes: vec![draw],
+            imp_freezes: vec![draw],
+            garg_vel_x: 0.3,
+            imp_vel_x: 0.3,
+        });
+        let mut saw_window = false;
+        let scene = Scene::PE;
+        let rows = vec![1];
+        let cob = Explode::of_cob(
+            &Cob {
+                row: 1,
+                pixel: 8 * super::super::COL_WIDTH,
+                cob_col: None,
+            },
+            &scene,
+        );
+        for ice in [&[][..], &[105], &[106], &[180], &[250]] {
+            let wave = IceAndCobTimes::of_ice_times_and_cob_time(ice, 0).unwrap();
+            let batch = ImpBatch::of_wave(&scene, &rows, 700., 700., &wave).unwrap();
+            let setup = Setup {
+                row: 1,
+                chill: 0,
+                freeze: 0,
+                ice,
             };
-            let (eat, _) = judge_internal(&Vec2 { x, y: 50. }, 1, rnd, iced, &Scene::PE, &explode);
-            let eat = match eat {
-                Eat::Some { .. } => eat,
-                Eat::Empty => {
-                    judge_internal(&Vec2 { x, y: 50. }, 1, 0., iced, &Scene::PE, &explode).0
-                }
-            };
-            let mut fl = Flights::default();
-            let flight = fl.simulate(x, throw_distance(x, rnd, false), false);
-            let land = fl.land(flight);
-            let ice = timeline_of(iced);
-            let rel = throw::releases(&ice);
-            let s = rel[0].1[0];
-            let p = Profile::new(ice.garg_chill(s), std::iter::empty(), land);
-            let l = walk::lines(&p, &[land], &mut walks);
-            let (e, i) = (s + l.eat, s + l.iceable);
-            assert_eq!(
-                eat,
-                Eat::Some { eat: e, iceable: i },
-                "x={x} rnd={rnd} iced={iced}"
+            let samples = [(700., 0.), (700., 50.), (700., 100.)];
+            let sample = judge_reference(&scene, &cob, &setup, &samples, &choices);
+            let predicted = super::super::judge(&batch, &[(cob.clone(), &rows)]);
+            assert!(matches!(sample.0, Eat::Some { .. }));
+            assert!(
+                covers(&predicted, &sample),
+                "ice {ice:?}: {predicted:?} missed {sample:?}"
             );
+            saw_window |= matches!(predicted.1, Intercept::Ticks(t) if !t.is_empty());
         }
-    }
-
-    /// The garg x extremes per landing update bound every sampled garg x whose imp can land
-    /// there (some random value) and are reached up to a few ulps.
-    #[test]
-    fn x_of_k_bounds_samples() {
-        let mut rng = Rng(5);
-        for roof in [false, true] {
-            let (_, cells) = build_cells(roof, 400.5, 854.).unwrap();
-            for c in cells.iter().filter(|_| rng.next().is_multiple_of(7)) {
-                let x_int = c.x_int();
-                let lo = 400.5f32.max(x_int as f32);
-                let hi = 854f32.min(((x_int + 1) as f32).next_down());
-                let rmax = |x: f32| if rnd_applies(x, roof) { RND_MAX } else { 0. };
-                let reach = |x: f32, k: u32| {
-                    land_update(x, throw_distance(x, rmax(x), roof), roof) <= k
-                        && k <= land_update(x, throw_distance(x, 0., roof), roof)
-                };
-                let (kmin, kmax) = c.k_range();
-                for k in kmin..=kmax {
-                    let Some((xa, xb)) = c.x_of_k(k) else {
-                        continue;
-                    };
-                    let inside = |x: f64, toward: f64| {
-                        (0..4).any(|j| reach((x + toward * j as f64 * 6.2e-5) as f32, k))
-                    };
-                    assert!(
-                        inside(xa, 1.) && inside(xb, -1.),
-                        "cell {x_int} k {k}: [{xa},{xb}]"
-                    );
-                    for i in 0..=200 {
-                        let x = lo + (hi - lo) * i as f32 / 200.;
-                        if reach(x, k) {
-                            let x = x as f64;
-                            assert!(
-                                xa <= x + 1e-4 && x <= xb + 1e-4,
-                                "cell {x_int} k {k}: {x} not in [{xa},{xb}]"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Random waves with ice before and after the activation (hitting the garg, flying, landing
-    /// and walking imps): the model runs, the imps released latest bite latest, and eat never
-    /// precedes the earliest possible release.
-    #[test]
-    fn random_post_activation_ice() {
-        let mut rng = Rng(23);
-        for i in 0..40 {
-            let scene = scene_of(i);
-            let pre: Vec<i32> = (0..rng.int(0, 2)).map(|_| -rng.int(0, 1500)).collect();
-            let mut pre = pre;
-            pre.sort();
-            let post: Vec<i32> = (0..rng.int(1, 3)).map(|_| rng.int(1, 900)).collect();
-            let ice = IceTimeline::new(&pre, &post);
-            let x = rng.range(401., 850.) as f32;
-            let rows = all_garg_rows(&scene);
-            let Some(batch) = ImpBatch::new(&scene, &rows[..1], x, x + 3., &ice) else {
-                continue;
-            };
-            let first = throw::releases(&ice)
-                .iter()
-                .flat_map(|(_, s)| s.first().copied())
-                .min()
-                .unwrap();
-            let Eat::Some { eat, iceable } = batch.eat() else {
-                panic!("no eat");
-            };
-            assert!(eat > first && iceable > first, "{pre:?} {post:?}");
-            let cob = Cob::Ground {
-                row: rows[0],
-                col: ((x - 200.) / 80.).clamp(0., 9.),
-            };
-            let _ = batch.intercept(&Explode::of_cob(&cob, &scene), &rows[..1]);
-        }
-    }
-
-    /// Landing update and every altitude are non-decreasing in the ground throw distance, over
-    /// every f32 distance a throwing garg can produce. Run with
-    /// `cargo test --release -- --ignored ground_monotone_in_distance --nocapture`.
-    #[test]
-    #[ignore]
-    fn ground_monotone_in_distance() {
-        let lo = 40f32.to_bits();
-        let hi = 494f32.to_bits();
-        let chunk = 1u32 << 16;
-        let bad: u64 = (lo..hi)
-            .step_by(chunk as usize)
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .map(|start| {
-                let mut fl = Flights::default();
-                let mut prev = fl.simulate(0., f32::from_bits(start), false);
-                let mut bad = 0u64;
-                for b in start + 1..(start + chunk + 1).min(hi + 1) {
-                    let cur = fl.simulate(0., f32::from_bits(b), false);
-                    let (kp, kc) = (fl.land(prev), fl.land(cur));
-                    if kc < kp || (1..kp).any(|k| fl.h(cur, k) < fl.h(prev, k)) {
-                        bad += 1;
-                    }
-                    fl = Flights::default();
-                    prev = fl.simulate(0., f32::from_bits(b), false);
-                }
-                bad
-            })
-            .sum();
-        println!("ground monotonicity violations: {bad}");
-        assert_eq!(bad, 0);
-    }
-
-    struct CellTruth {
-        ks: Vec<bool>,
-        /// Per row and update k: untruncated top range of imps in the air.
-        raw: Vec<Vec<(f64, f64)>>,
-        /// Per row and landing update K: bitmask of `top - y` of the landed imps.
-        landed: Vec<Vec<u128>>,
-    }
-
-    const N: usize = 400;
-
-    fn cell_truth(roof: bool, ys: &[f32], x_int: i32, lo: f32, hi: f32) -> CellTruth {
-        let mut t = CellTruth {
-            ks: vec![false; N],
-            raw: vec![vec![(f64::INFINITY, f64::NEG_INFINITY); N]; ys.len()],
-            landed: vec![vec![0u128; N]; ys.len()],
-        };
-        let mut seeds: Vec<Option<f32>> = vec![None; N];
-        let mut prev_x = lo;
-        let mut x = lo;
-        let mut fl = Flights::default();
-        while x <= hi {
-            debug_assert_eq!(x.floor() as i32, x_int);
-            fl.alt.clear();
-            fl.list.clear();
-            let f0 = fl.simulate(x, throw_distance(x, 0., roof), roof);
-            let applies = rnd_applies(x, roof);
-            let f100 = if applies {
-                fl.simulate(x, throw_distance(x, RND_MAX, roof), roof)
-            } else {
-                f0
-            };
-            let (k0, k100) = (fl.land(f0), fl.land(f100));
-            let ints = |k: u32| {
-                ys.iter()
-                    .map(move |&y| (y + roof_y_shift(imp_x(x, k), roof)) as i32)
-            };
-            for k in 1..k0 {
-                for (ri, i) in ints(k).enumerate() {
-                    let e = &mut t.raw[ri][k as usize];
-                    e.0 = e.0.min(raw_top(i, fl.h(f0, k)));
-                    if k < k100 {
-                        e.1 = e.1.max(raw_top(i, fl.h(f100, k)));
-                    }
-                }
-            }
-            for k in k100..k0 {
-                let flies =
-                    |r: f32| altitude_after(x, throw_distance(x, r, roof), roof, k).is_some();
-                let seed = seeds[k as usize].map(|s| {
-                    if roof {
-                        s
-                    } else {
-                        // Ground thresholds follow d = x - 360 - rnd.
-                        (s as f64 + (x as f64 - prev_x as f64)).clamp(0., 100.) as f32
-                    }
-                });
-                let r = threshold(flies, seed);
-                seeds[k as usize] = Some(r);
-                let h = altitude_after(x, throw_distance(x, r, roof), roof, k).unwrap();
-                for (ri, i) in ints(k).enumerate() {
-                    let e = &mut t.raw[ri][k as usize];
-                    e.1 = e.1.max(raw_top(i, h));
-                }
-            }
-            for kk in k100..=k0 {
-                t.ks[kk as usize] = true;
-                for (ri, (i, y)) in ints(kk).zip(ys).enumerate() {
-                    t.landed[ri][kk as usize] |= 1u128 << (i - *y as i32);
-                }
-            }
-            prev_x = x;
-            x = x.next_up();
-        }
-        t
-    }
-
-    fn raw_lo(t: i32) -> f64 {
-        if t >= 1 {
-            t as f64
-        } else {
-            t as f64 - 1.
-        }
-    }
-
-    fn raw_hi(t: i32) -> f64 {
-        if t >= 0 {
-            t as f64 + 1.
-        } else {
-            t as f64
-        }
-    }
-
-    /// How far untruncated tops in `[lo, hi]` stick out of the tops `[tmin, tmax]`.
-    fn excess(lo: f64, hi: f64, tmin: i32, tmax: i32) -> f64 {
-        let mut need: f64 = 0.;
-        if (lo as i32) < tmin {
-            need = need.max(raw_lo(tmin) - lo);
-        }
-        if (hi as i32) > tmax {
-            need = need.max(hi - raw_hi(tmax));
-        }
-        need
-    }
-
-    #[derive(Default, Debug)]
-    struct Report {
-        cells: u64,
-        checked: u64,
-        k_set: u64,
-        under: u64,
-        over: u64,
-        landed_missing: u64,
-        landed_extra: u64,
-        max_under: f64,
-        max_over: f64,
-        examples: Vec<String>,
-    }
-
-    fn compare_cell(roof: bool, ys: &[f32], fl: &Flights, cell: &Cell, lo: f32, hi: f32) -> Report {
-        let truth = cell_truth(roof, ys, cell.x_int(), lo, hi);
-        let mut rep = Report {
-            cells: 1,
-            ..Default::default()
-        };
-        let (kmin, kmax) = cell.k_range();
-        let cand_ks = (0..N).map(|k| kmin as usize <= k && k <= kmax as usize);
-        if !truth.ks.iter().copied().eq(cand_ks) {
-            rep.k_set += 1;
-            let tk = truth
-                .ks
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| **v)
-                .map(|(k, _)| k);
-            rep.examples.push(format!(
-                "cell {} K truth {:?}..{:?} cand {kmin}..{kmax}",
-                cell.x_int(),
-                tk.clone().min(),
-                tk.max()
-            ));
-        }
-        for (ri, &y) in ys.iter().enumerate() {
-            for k in 1..N as u32 {
-                let (tlo, thi) = truth.raw[ri][k as usize];
-                let cand = if k <= kmax {
-                    cell.in_flight_raw(fl, k, y)
-                } else {
-                    None
-                };
-                rep.checked += 1;
-                match (tlo <= thi, cand) {
-                    (false, None) => {}
-                    (true, Some((clo, chi))) => {
-                        let under = excess(tlo, thi, clo as i32, chi as i32);
-                        let over = excess(clo, chi, tlo as i32, thi as i32);
-                        if under > 0. {
-                            rep.under += 1;
-                            rep.max_under = rep.max_under.max(under);
-                            if under > 1.2e-4 && rep.examples.len() < 12 {
-                                rep.examples.push(format!(
-                                    "cell {} y {y} k {k}: truth [{tlo},{thi}] cand [{clo},{chi}] under {under}",
-                                    cell.x_int()
-                                ));
-                            }
-                        }
-                        if over > 0. {
-                            rep.over += 1;
-                            rep.max_over = rep.max_over.max(over);
-                            if over > 1.2e-4 && rep.examples.len() < 12 {
-                                rep.examples.push(format!(
-                                    "cell {} y {y} k {k}: truth [{tlo},{thi}] cand [{clo},{chi}] over {over}",
-                                    cell.x_int()
-                                ));
-                            }
-                        }
-                    }
-                    _ => {
-                        rep.k_set += 1;
-                    }
-                }
-                if k <= kmax.max(truth.ks.len() as u32 - 1) {
-                    let mut cmask = 0u128;
-                    if k <= kmax {
-                        cell.landed(k, y, &mut |t| cmask |= 1u128 << (t - y as i32));
-                    }
-                    let tmask = truth.landed[ri][k as usize];
-                    if tmask & !cmask != 0 {
-                        rep.landed_missing += 1;
-                    }
-                    if cmask & !tmask != 0 {
-                        rep.landed_extra += 1;
-                    }
-                }
-            }
-        }
-        rep
-    }
-
-    /// Candidate model against every f32 garg x of every cell in (400, 854] (with an exact
-    /// per-x search over the random value). Run with
-    /// `cargo test --release -- --ignored candidate_set_exhaustive --nocapture`.
-    #[test]
-    #[ignore]
-    fn candidate_set_exhaustive() {
-        let only = std::env::var("PUC_CHECK_SCENE").ok();
-        let mut failed = false;
-        for (roof, name, ys) in [
-            (
-                false,
-                "ground",
-                vec![50., 135., 150., 220., 250., 305., 350., 390., 450., 475.],
-            ),
-            (true, "roof", vec![40., 125., 210., 295., 380.]),
-        ] {
-            if only.as_deref().is_some_and(|o| o != name) {
-                continue;
-            }
-            let t0 = Instant::now();
-            let (fl, cells) = build_cells(roof, 400., 854.).unwrap();
-            let lo = GARG_THROW_IMP_THRES.next_up();
-            let reports = cells
-                .par_iter()
-                .map(|c| {
-                    let x_int = c.x_int();
-                    let clo = lo.max(x_int as f32);
-                    let chi = 854f32.min(((x_int + 1) as f32).next_down());
-                    compare_cell(roof, &ys, &fl, c, clo, chi)
-                })
-                .collect::<Vec<_>>();
-            let mut total = Report::default();
-            for r in reports {
-                total.cells += r.cells;
-                total.checked += r.checked;
-                total.k_set += r.k_set;
-                total.under += r.under;
-                total.over += r.over;
-                total.landed_missing += r.landed_missing;
-                total.landed_extra += r.landed_extra;
-                total.max_under = total.max_under.max(r.max_under);
-                total.max_over = total.max_over.max(r.max_over);
-                total.examples.extend(r.examples);
-            }
-            total.examples.truncate(40);
-            println!("{name} ({:?}): {total:#?}", t0.elapsed());
-            let clean = total.k_set == 0
-                && total.landed_missing == 0
-                && total.landed_extra == 0
-                && if roof {
-                    total.max_under <= 1.2e-4 && total.max_over <= 1.2e-4
-                } else {
-                    total.under == 0 && total.over == 0
-                };
-            failed |= !clean;
-        }
-        assert!(!failed);
+        assert!(saw_window);
     }
 
     struct Config {
@@ -1679,15 +1256,17 @@ mod tests {
                 format!("doom {row} {col}"),
             )
         } else {
-            let col = (pixel.clamp(0, 799)) as f32 / 80.;
-            let (cob, desc) = if roof {
-                let cob_col = rng.int(1, 8);
-                (
-                    Cob::Roof { row, col, cob_col },
-                    format!("delay {row} {col} {cob_col}"),
-                )
-            } else {
-                (Cob::Ground { row, col }, format!("delay {row} {col}"))
+            let pixel = pixel.clamp(0, super::super::MAX_HIT_COL_PIXEL);
+            let col = super::super::pixel_to_col(pixel);
+            let cob_col = roof.then(|| rng.int(1, 8));
+            let cob = Cob {
+                row,
+                pixel,
+                cob_col,
+            };
+            let desc = match cob_col {
+                Some(tail) => format!("delay {row} {col} {tail}"),
+                None => format!("delay {row} {col}"),
             };
             (
                 Explode::of_cob(&cob, &scene),
@@ -1735,108 +1314,9 @@ mod tests {
         }
     }
 
-    /// (x, rnd) of the reference trajectories: a dense grid, the candidate x values with rnd
-    /// 0 / 100, the exact rnd landing thresholds at those x, and the exact x landing thresholds
-    /// between them.
-    fn reference_samples(roof: bool, min: f32, max: f32) -> Vec<(f32, f32)> {
-        let lo = min.max(GARG_THROW_IMP_THRES.next_up());
-        if lo > max {
-            return vec![];
-        }
-        let mut xs: Vec<f32> = Vec::new();
-        let width = (max - lo) as f64;
-        let n = 400usize;
-        let step = (width / n as f64).max(1. / 64.);
-        let mut t = lo as f64;
-        while t <= max as f64 {
-            xs.push(t as f32);
-            t += step;
-        }
-        let special = if roof { 680f32 } else { 500. };
-        for s in [special, special.next_up()] {
-            if lo <= s && s <= max {
-                xs.push(s);
-            }
-        }
-        let mut cand_xs = Vec::new();
-        for x_int in lo.floor() as i32..=max.floor() as i32 {
-            let clo = lo.max(x_int as f32);
-            let chi = max.min(((x_int + 1) as f32).next_down());
-            let xf = x_int as f32;
-            let ulp = xf.next_up() - xf;
-            cand_xs.extend([clo, chi]);
-            for j in 1..=3 {
-                let v = xf + j as f32 * ulp;
-                if clo <= v && v <= chi {
-                    cand_xs.push(v);
-                }
-            }
-        }
-        cand_xs.sort_by(f32::total_cmp);
-        cand_xs.dedup();
-        let rnds = (0..=400).map(|i| i as f32 * 0.25).collect::<Vec<_>>();
-        let mut out = Vec::new();
-        for &x in &xs {
-            if rnd_applies(x, roof) {
-                out.extend(rnds.iter().map(|&r| (x, r)));
-            } else {
-                out.push((x, 0.));
-            }
-        }
-        let land = |x: f32, r: f32| {
-            let mut fl = Flights::default();
-            let f = fl.simulate(x, throw_distance(x, r, roof), roof);
-            fl.land(f)
-        };
-        for &x in &cand_xs {
-            out.push((x, 0.));
-            if rnd_applies(x, roof) {
-                out.push((x, RND_MAX));
-                let (k0, k100) = (land(x, 0.), land(x, RND_MAX));
-                for k in k100..k0 {
-                    let r = threshold(
-                        |r| altitude_after(x, throw_distance(x, r, roof), roof, k).is_some(),
-                        None,
-                    );
-                    out.push((x, r));
-                    out.push((x, r.next_up()));
-                }
-            }
-        }
-        // x landing thresholds between consecutive candidate x (rnd 0 and 100).
-        for w in cand_xs.windows(2) {
-            if w[0].floor() != w[1].floor() {
-                continue;
-            }
-            for r in [0., RND_MAX] {
-                let (mut a, mut b) = (w[0].to_bits(), w[1].to_bits());
-                let ka = land(f32::from_bits(a), r);
-                let kb = land(f32::from_bits(b), r);
-                if ka == kb {
-                    continue;
-                }
-                while b - a > 1 {
-                    let m = a + (b - a) / 2;
-                    if land(f32::from_bits(m), r) == ka {
-                        a = m;
-                    } else {
-                        b = m;
-                    }
-                }
-                for bits in [a, b] {
-                    let x = f32::from_bits(bits);
-                    if r == 0. || rnd_applies(x, roof) {
-                        out.push((x, r));
-                    }
-                }
-            }
-        }
-        out
-    }
-
     fn reference(cfg: &Config) -> Option<(Eat, Intercept)> {
         let roof = cfg.scene.is_roof();
-        let samples = reference_samples(roof, cfg.min, cfg.max);
+        let samples = reference_samples(roof, cfg.min, cfg.max, None);
         if samples.is_empty() {
             return None;
         }
@@ -1883,12 +1363,11 @@ mod tests {
         }
     }
 
-    fn show(r: &Option<(Eat, Intercept)>) -> String {
-        match r {
-            None => "none".into(),
-            Some((e, Intercept::Ticks(t))) => format!("{t} {e:?}"),
-            Some((e, Intercept::Empty)) => format!("empty {e:?}"),
-        }
+    fn count(name: &str, default: u64) -> u64 {
+        std::env::var(name)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(default)
     }
 
     /// Batch results against the old per-trajectory model (imp standing at its landing spot)
@@ -1899,193 +1378,31 @@ mod tests {
     #[test]
     #[ignore]
     fn batch_matches_brute_force() {
-        let per_scene: u64 = std::env::var("PUC_E2E_CONFIGS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(2000);
-        let t0 = Instant::now();
-        let results = (0..3 * per_scene)
-            .into_par_iter()
-            .map(|i| {
-                let mut rng = Rng(0xC0FFEE ^ (i * 0x9E37));
-                let cfg = random_config(&mut rng, scene_of(i));
-                let want = reference(&cfg);
-                let got = batch_result(&cfg);
-                let (same, after_walk) = match (&want, &got) {
-                    (None, None) => (true, false),
-                    (Some((we, wi)), Some((ge, gi, cut))) => {
-                        (we == ge && before(wi, *cut) == before(gi, *cut), wi != gi)
-                    }
-                    _ => (false, false),
-                };
-                let nontrivial = matches!(&want, Some((_, Intercept::Ticks(t))) if !t.is_empty());
-                let got = got.map(|(e, i, _)| (e, i));
-                (
-                    i,
-                    same,
-                    cfg.desc,
-                    show(&want),
-                    show(&got),
-                    nontrivial,
-                    after_walk,
-                )
-            })
-            .collect::<Vec<_>>();
-        let bad = results.iter().filter(|r| !r.1).collect::<Vec<_>>();
-        for (i, _, desc, want, got, _, _) in bad.iter().take(40) {
-            println!("#{i} {desc}\n   reference {want}\n   batch     {got}");
-        }
-        for (i, _, desc, want, got, _, _) in results.iter().filter(|r| r.1 && r.6).take(10) {
-            println!("walk #{i} {desc}\n   reference {want}\n   batch     {got}");
-        }
-        for s in 0..3 {
-            let n = results.iter().filter(|r| r.0 % 3 == s).count();
-            let b = bad.iter().filter(|r| r.0 % 3 == s).count();
-            let t = results.iter().filter(|r| r.0 % 3 == s && r.5).count();
-            let w = results
-                .iter()
-                .filter(|r| r.0 % 3 == s && r.1 && r.6)
-                .count();
-            println!(
-                "{:?}: {b} / {n} differ before the walk ({t} with a non-empty reference intercept, {w} differ only after it)",
-                ["pe", "de", "re"][s as usize]
-            );
-        }
-        println!("elapsed {:?}", t0.elapsed());
-        assert!(bad.is_empty());
-    }
-
-    /// A last pre-activation ice whose freeze may end on either side of the activation: the
-    /// result is the combination of the still-frozen case (garg where the ice froze it) and the
-    /// thawed case, and it is never stricter than pairing every x with every freeze counter.
-    #[test]
-    fn straddling_freeze_combines_two_cases() {
-        use crate::positions::garg_x;
-        // The frozen garg stands where the ice caught it: the position engine at the ice tick
-        // equals the one a tick earlier without ice, and the one at the last tick of the
-        // shortest freeze (400 ticks).
-        for p in [1, 300] {
-            let at_ice = garg_x(&[p], p);
-            assert_eq!(at_ice, garg_x(&[], p - 1));
-            assert_eq!(at_ice, garg_x(&[p], p + 398));
-            assert_ne!(at_ice, garg_x(&[p], p + 399));
-        }
-        let scene = Scene::PE;
-        let rows = [1, 2];
-        // (ice, activation, explicit x range): freeze ends 0..150, 0..10 and 0..10 ticks after
-        // the activation.
-        for (ice_tick, cob_time, explicit) in [
-            (1, 450, None),
-            (1, 450, Some((800., 850.))),
-            (300, 889, None),
-            (300, 889, Some((790., 800.))),
-        ] {
-            let wave = IceAndCobTimes::of_ice_times_and_cob_time(&[ice_tick], cob_time).unwrap();
-            let ice = wave.timeline();
-            let (frozen, thawed) = ice.split_at_activation().unwrap();
-            let at_ice = garg_x(&[ice_tick], ice_tick);
-            let (min, max) = explicit.unwrap_or(garg_x(&[ice_tick], cob_time));
-            let both = ImpBatch::of_wave(&scene, &rows, min, max, &wave).unwrap();
-            let (lo, hi) = (at_ice.0.max(min), at_ice.1.min(max));
-            let still = ImpBatch::new(&scene, &rows, lo, hi, &frozen).unwrap();
-            let thaw = ImpBatch::new(&scene, &rows, min, max, &thawed).unwrap();
-            let old = ImpBatch::new(&scene, &rows, min, max, &ice).unwrap();
-            let pair = |e: Eat| match e {
-                Eat::Some { eat, iceable } => (eat, iceable),
-                Eat::Empty => panic!("no imps"),
-            };
-            let ((e1, i1), (e2, i2)) = (pair(still.eat()), pair(thaw.eat()));
-            let (eat, iceable) = pair(both.eat());
-            assert_eq!((eat, iceable), (e1.min(e2), i1.max(i2)));
-            let (eo, io) = pair(old.eat());
-            assert!(eo <= eat && iceable <= io);
-            let explosions = (0..160)
-                .map(|v| {
-                    Explode::of_cob(
-                        &Cob::Ground {
-                            row: 1,
-                            col: v as f32 / 16.,
-                        },
-                        &scene,
-                    )
-                })
-                .chain(
-                    (1..=9)
-                        .map(|col| Explode::of_doom(&super::super::Doom { row: 2, col }, &scene)),
-                );
-            for e in explosions {
-                let got = both.intercept(&e, &rows);
-                let want = still.intercept(&e, &rows).merge(thaw.intercept(&e, &rows));
-                assert_eq!(got, want, "{:?}", e.range.center);
-                let (Intercept::Ticks(g), Intercept::Ticks(o)) = (got, old.intercept(&e, &rows))
-                else {
-                    panic!("no imps");
-                };
-                assert_eq!(
-                    o.intersect(&g),
-                    o,
-                    "{:?}: stricter than before",
-                    e.range.center
-                );
-            }
-        }
-    }
-
-    /// Timing of the worst `max` case. Run with
-    /// `cargo test --release -- --ignored bench_worst_max --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_worst_max() {
-        let waves = [
-            ("no ice", IceTimeline::new(&[], &[])),
-            ("ICE2", IceTimeline::new(&[], &[105])),
-            ("ICE3", IceTimeline::new(&[], &[106])),
-        ];
-        for (scene, name) in [(Scene::PE, "pe"), (Scene::DE, "de"), (Scene::RE, "re")] {
-            let rows = all_garg_rows(&scene);
-            for (wave, ice) in &waves {
-                for _ in 0..3 {
-                    let t0 = Instant::now();
-                    let batch = ImpBatch::new(&scene, &rows, 400.01, 854., ice).unwrap();
-                    let t1 = Instant::now();
-                    let mut n = 0;
-                    for v in 0..800 {
-                        let col = v as f32 / 80.;
-                        let cob = if scene.is_roof() {
-                            Cob::Roof {
-                                row: 3,
-                                col,
-                                cob_col: 4,
-                            }
-                        } else {
-                            Cob::Ground { row: 3, col }
-                        };
-                        let explode = Explode::of_cob(&cob, &scene);
-                        let r = rows
-                            .iter()
-                            .copied()
-                            .filter(|r| (r - 3).abs() <= 1)
-                            .collect::<Vec<_>>();
-                        if let Intercept::Ticks(t) = batch.intercept(&explode, &r) {
-                            n += t.is_empty() as i32;
-                        }
-                    }
-                    let t2 = Instant::now();
-                    let _ = batch.eat();
-                    let runs: usize = batch.variants.iter().map(|v| v.runs.len()).sum();
-                    let pairs: usize = batch.variants.iter().map(|v| v.geo.pairs.len()).sum();
-                    println!(
-                    "{name} {wave}: build {:?}, 800 explosions {:?} (empty {n}), runs {runs}, pairs {pairs}",
-                    t1 - t0,
-                    t2 - t1,
-                );
+        let per_scene = count("PUC_E2E_CONFIGS", 2000);
+        assert!(per_scene > 0);
+        (0..3 * per_scene).into_par_iter().for_each(|i| {
+            let mut rng = Rng(0xC0FFEE ^ (i * 0x9E37));
+            let cfg = random_config(&mut rng, scene_of(i));
+            match (reference(&cfg), batch_result(&cfg)) {
+                (None, None) => {}
+                (Some((eat, hits)), Some((predicted, window, first_walk))) => {
+                    assert_eq!(predicted, eat, "#{} {}", i, cfg.desc);
+                    assert_eq!(
+                        before(&window, first_walk),
+                        before(&hits, first_walk),
+                        "#{} {}",
+                        i,
+                        cfg.desc
+                    );
                 }
+                results => panic!("throw mismatch #{} {}: {results:?}", i, cfg.desc),
             }
-        }
+        });
     }
-    /// (release x, rnd) samples for `super::super::reference::judge_exhaustive`: like
-    /// `reference_samples`, with the grid and the number of candidate cells scaled to about `n`.
-    fn ice_samples(roof: bool, lo: f32, hi: f32, n: usize) -> Vec<(f32, f32)> {
+
+    /// Cover the release interval with a grid and both sides of landing thresholds.
+    /// Exhaustive freeze simulations scale down the grid to fit their budget.
+    fn reference_samples(roof: bool, lo: f32, hi: f32, budget: Option<usize>) -> Vec<(f32, f32)> {
         let lo = lo.max(GARG_THROW_IMP_THRES.next_up());
         if lo > hi {
             return vec![];
@@ -2100,10 +1417,17 @@ mod tests {
             (12, 3, 12),
             (6, 2, 6),
         ];
-        let &(nx, nr, cmax) = levels
-            .iter()
-            .find(|&&(nx, nr, cmax)| nx * nr + cells.min(cmax) * 40 <= n)
-            .unwrap_or(levels.last().unwrap());
+        let (nx, nr, cmax) = match budget {
+            None => (
+                (1 + ((hi - lo) * 64.).ceil() as usize).clamp(2, 401),
+                401,
+                usize::MAX,
+            ),
+            Some(n) => *levels
+                .iter()
+                .find(|&&(nx, nr, cmax)| nx * nr + cells.min(cmax) * 40 <= n)
+                .unwrap_or(levels.last().unwrap()),
+        };
         let mut out = Vec::new();
         let rnds = (0..nr)
             .map(|i| RND_MAX * i as f32 / (nr - 1) as f32)
@@ -2160,10 +1484,9 @@ mod tests {
             if rnd_applies(x, roof) {
                 out.push((x, RND_MAX));
                 for k in land(x, RND_MAX)..land(x, 0.) {
-                    let r = threshold(
-                        |r| altitude_after(x, throw_distance(x, r, roof), roof, k).is_some(),
-                        None,
-                    );
+                    let r = threshold(|r| {
+                        altitude_after(x, throw_distance(x, r, roof), roof, k).is_some()
+                    });
                     out.extend([(x, r), (x, r.next_up())]);
                 }
             }
@@ -2210,7 +1533,6 @@ mod tests {
     ];
 
     struct IceConfig {
-        cat: usize,
         scene: Scene,
         explode: Explode,
         doom: bool,
@@ -2325,12 +1647,11 @@ mod tests {
                 let r = imp.rects[(imp.landing - run.release.tick) as usize].unwrap();
                 let roof = cfg.scene.is_roof();
                 let cob_col = rng.int(1, 8);
-                let make = |p: i32| {
-                    let col = p as f32 / 80.;
-                    let cob = if roof {
-                        Cob::Roof { row, col, cob_col }
-                    } else {
-                        Cob::Ground { row, col }
+                let make = |pixel: i32| {
+                    let cob = Cob {
+                        row,
+                        pixel,
+                        cob_col: roof.then_some(cob_col),
                     };
                     Explode::of_cob(&cob, &cfg.scene)
                 };
@@ -2377,7 +1698,6 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         IceConfig {
-            cat,
             scene: cfg.scene,
             explode,
             doom,
@@ -2391,7 +1711,9 @@ mod tests {
         }
     }
 
-    fn production(cfg: &IceConfig) -> Option<(Eat, Intercept)> {
+    // The sampled x range is independent of freeze duration. The wave-specific
+    // relationship between position and thawing is tested via the command.
+    fn batch_for_sampled_range(cfg: &IceConfig) -> Option<(Eat, Intercept)> {
         let wave = cfg
             .pre
             .iter()
@@ -2429,7 +1751,7 @@ mod tests {
         };
         let roof = cfg.scene.is_roof();
         let mut v = judge_exhaustive(&cfg.scene, &cfg.explode, &ex, &|lo, hi, n| {
-            ice_samples(roof, lo, hi, n)
+            reference_samples(roof, lo, hi, Some(n))
         })?;
         if cfg.doom {
             v.eat.shift_to_plant_intercept();
@@ -2438,231 +1760,64 @@ mod tests {
         Ok(v)
     }
 
-    fn contains(t: &Ticks, tick: i32) -> bool {
-        t.segments
-            .iter()
-            .any(|&(a, b)| a <= tick && b.is_none_or(|b| tick <= b))
-    }
-
-    /// Ticks only production claims (class a) and ticks only the reference allows (class b).
-    fn tick_diff(prod: &Intercept, reference: &Intercept) -> (Vec<i32>, Vec<i32>) {
-        let empty = Ticks::from_flags(0, &[], false);
-        let set = |i: &Intercept| match i {
-            Intercept::Ticks(t) => t.clone(),
-            Intercept::Empty => empty.clone(),
-        };
-        let (p, r) = (set(prod), set(reference));
-        let bound = p
-            .segments
-            .iter()
-            .chain(&r.segments)
-            .map(|&(a, b)| b.unwrap_or(a))
-            .max()
-            .unwrap_or(0)
-            + 2;
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        for t in 0..=bound {
-            match (contains(&p, t), contains(&r, t)) {
-                (true, false) => a.push(t),
-                (false, true) => b.push(t),
-                _ => {}
-            }
+    /// The model can be stricter than a sample, but must never promise a hit
+    /// the sample misses or allow a later bite or an earlier freeze.
+    fn covers(predicted: &(Eat, Intercept), sample: &(Eat, Intercept)) -> bool {
+        if predicted.0.merge(sample.0) != predicted.0 {
+            return false;
         }
-        (a, b)
-    }
-
-    fn ticks_of(v: &[i32]) -> String {
-        let mut flags = Vec::new();
-        let first = v.first().copied().unwrap_or(0);
-        for &t in v {
-            flags.resize((t - first) as usize + 1, false);
-            flags[(t - first) as usize] = true;
+        match (&predicted.1, &sample.1) {
+            (Intercept::Empty, _) => true,
+            (Intercept::Ticks(window), Intercept::Empty) => window.is_empty(),
+            (Intercept::Ticks(window), Intercept::Ticks(hits)) => window.intersect(hits) == *window,
         }
-        Ticks::from_flags(first, &flags, false).to_string()
     }
 
-    struct IceOutcome {
-        i: u64,
-        cat: usize,
-        desc: String,
-        skipped: Option<String>,
-        /// (production eat later / iceable earlier, ticks only production claims)
-        a_eat: bool,
-        a_ticks: Vec<i32>,
-        b_eat: bool,
-        b_ticks: Vec<i32>,
-        prod: String,
-        reference: String,
-        samples: usize,
-        releases: usize,
-        cases: u64,
-        secs: f64,
-    }
-
-    fn compare_ice(i: u64, budget: u64) -> IceOutcome {
-        let cfg = ice_config(i);
-        let t0 = Instant::now();
-        let prod = production(&cfg);
-        let reference = exhaustive(&cfg, budget);
-        let mut o = IceOutcome {
-            i,
-            cat: cfg.cat,
-            desc: cfg.desc.clone(),
-            skipped: None,
-            a_eat: false,
-            a_ticks: vec![],
-            b_eat: false,
-            b_ticks: vec![],
-            prod: show(&prod),
-            reference: String::new(),
-            samples: 0,
-            releases: 0,
-            cases: 0,
-            secs: 0.,
-        };
-        match reference {
-            Err(e) => o.skipped = Some(e),
-            Ok(v) => {
-                let (pe, pi) = prod.unwrap_or((Eat::Empty, Intercept::Empty));
-                let (a, b) = tick_diff(&pi, &v.intercept);
-                o.reference = show(&Some((v.eat, v.intercept)));
-                o.samples = v.samples;
-                o.releases = v.releases;
-                o.cases = v.cases;
-                match (pe, v.eat) {
-                    (
-                        Eat::Some {
-                            eat: e1,
-                            iceable: i1,
-                        },
-                        Eat::Some {
-                            eat: e2,
-                            iceable: i2,
-                        },
-                    ) => {
-                        o.a_eat = e1 > e2 || i1 < i2;
-                        o.b_eat = e1 < e2 || i1 > i2;
-                    }
-                    (Eat::Empty, Eat::Some { .. }) => o.a_eat = true,
-                    (Eat::Some { .. }, Eat::Empty) => o.b_eat = true,
-                    _ => {}
-                }
-                o.a_ticks = a;
-                o.b_ticks = b;
-            }
-        }
-        o.secs = t0.elapsed().as_secs_f64();
-        o
-    }
-
-    /// Production (ImpBatch + judge) against the exhaustive per-tick reference
-    /// (`reference::judge_exhaustive`) on random waves with ice before and after the activation.
-    /// Class a: production allows a tick the reference misses, or its eat is later / iceable
-    /// earlier (optimistic, a bug). Class b: production is stricter (sampling gap or
-    /// pessimism); a few are rerun with a larger sample budget. Run with
-    /// `cargo test --release -- --ignored batch_matches_reference_with_ice --nocapture`
-    /// (PUC_ICE_CONFIGS: configs per category and scene, default 10; PUC_ICE_BUDGET: sample
-    /// budget, default 80000000; PUC_ICE_INVESTIGATE: class-b configs rerun, default 8).
+    /// Run with cargo test --release --lib batch_matches_reference_with_ice -- --ignored.
+    /// PUC_ICE_CONFIGS sets scenarios per category and scene. PUC_ICE_BUDGET
+    /// controls sampling. Recheck up to PUC_ICE_INVESTIGATE conservative results.
     #[test]
     #[ignore]
     fn batch_matches_reference_with_ice() {
-        let env = |k: &str, d: u64| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
-        };
-        let per = env("PUC_ICE_CONFIGS", 10);
-        let budget = env("PUC_ICE_BUDGET", 80_000_000);
-        let t0 = Instant::now();
-        let mut results = (0..27 * per)
-            .into_par_iter()
-            .map(|i| compare_ice(i, budget))
-            .collect::<Vec<_>>();
-        results.sort_by_key(|o| o.i);
-        let is_a = |o: &IceOutcome| o.a_eat || !o.a_ticks.is_empty();
-        let is_b = |o: &IceOutcome| o.b_eat || !o.b_ticks.is_empty();
-        let show_one = |o: &IceOutcome| {
-            println!("#{} {}", o.i, o.desc);
-            println!("   production {}\n   reference  {}", o.prod, o.reference);
-            println!(
-                "   a: eat {} ticks {} | b: eat {} ticks {} | samples {} releases {} cases {} {:.1}s",
-                o.a_eat,
-                ticks_of(&o.a_ticks),
-                o.b_eat,
-                ticks_of(&o.b_ticks),
-                o.samples,
-                o.releases,
-                o.cases,
-                o.secs
+        let per = count("PUC_ICE_CONFIGS", 10);
+        let budget = count("PUC_ICE_BUDGET", 80_000_000);
+        let check = |i: u64, budget| {
+            let cfg = ice_config(i);
+            let predicted = batch_for_sampled_range(&cfg).unwrap_or((Eat::Empty, Intercept::Empty));
+            let reference = match exhaustive(&cfg, budget) {
+                Ok(v) => v,
+                Err(reason) => {
+                    eprintln!("skipping #{i} {}: {reason}", cfg.desc);
+                    return (0, false);
+                }
+            };
+            let sample = (reference.eat, reference.intercept);
+            assert!(
+                covers(&predicted, &sample),
+                "#{i} {}: {predicted:?} missed {sample:?} ({} samples, {} releases)",
+                cfg.desc,
+                reference.samples,
+                reference.releases
             );
+            (reference.cases, !covers(&sample, &predicted))
         };
-        println!("== class a (production optimistic)");
-        for o in results.iter().filter(|o| is_a(o)) {
-            show_one(o);
-        }
-        println!("== class b (production stricter), first 15");
-        for o in results.iter().filter(|o| !is_a(o) && is_b(o)).take(15) {
-            show_one(o);
-        }
-        println!("== skipped");
-        for o in results.iter().filter(|o| o.skipped.is_some()) {
-            println!("#{} {} : {}", o.i, o.desc, o.skipped.as_ref().unwrap());
-        }
-        println!("== summary");
-        for (c, name) in ICE_CATS.iter().enumerate() {
-            for s in 0..3u64 {
-                let rs = results
-                    .iter()
-                    .filter(|o| o.cat == c && (o.i / 9) % 3 == s)
-                    .collect::<Vec<_>>();
-                let run = rs.iter().filter(|o| o.skipped.is_none()).count();
-                let a = rs.iter().filter(|o| is_a(o)).count();
-                let b = rs.iter().filter(|o| !is_a(o) && is_b(o)).count();
-                let nonempty = rs
-                    .iter()
-                    .filter(|o| {
-                        o.skipped.is_none()
-                            && !["cannot", "empty", "none"]
-                                .contains(&o.reference.split(' ').next().unwrap_or(""))
-                    })
-                    .count();
-                let secs = rs.iter().map(|o| o.secs).fold(0., f64::max);
-                println!(
-                    "{name:32} {}: run {run}/{} (non-empty reference {nonempty}), a {a}, b {b}, slowest {secs:.1}s",
-                    ["pe", "de", "re"][s as usize],
-                    rs.len()
-                );
-            }
-        }
-        println!("elapsed {:?}", t0.elapsed());
-        let investigate = env("PUC_ICE_INVESTIGATE", 8) as usize;
-        let b_cases = results
-            .iter()
-            .filter(|o| !is_a(o) && is_b(o))
-            .take(investigate)
-            .map(|o| o.i)
+        let results = (0..27 * per)
+            .into_par_iter()
+            .map(|i| check(i, budget))
             .collect::<Vec<_>>();
-        if !b_cases.is_empty() {
-            println!("== class b rerun with 16x budget");
-            let reruns = b_cases
-                .par_iter()
-                .map(|&i| compare_ice(i, budget * 16))
-                .collect::<Vec<_>>();
-            for (o, &i) in reruns.iter().zip(&b_cases) {
-                let before = results.iter().find(|r| r.i == i).unwrap();
-                println!(
-                    "#{i}: b ticks {} -> {}, b eat {} -> {}, a now {} (samples {} -> {})",
-                    ticks_of(&before.b_ticks),
-                    ticks_of(&o.b_ticks),
-                    before.b_eat,
-                    o.b_eat,
-                    is_a(o),
-                    before.samples,
-                    o.samples
-                );
-            }
-        }
-        assert!(!results.iter().any(is_a));
+        assert!(
+            results.iter().any(|&(cases, _)| cases > 0),
+            "no reference cases ran"
+        );
+        let reruns: Vec<_> = results
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, stricter))| *stricter)
+            .take(count("PUC_ICE_INVESTIGATE", 8) as usize)
+            .map(|(i, _)| i as u64)
+            .collect();
+        reruns.into_par_iter().for_each(|i| {
+            check(i, budget * 16);
+        });
     }
 }

@@ -2,21 +2,20 @@
 //! of a coord/time variant, at one tick or at every tick, for a wave kind and an ice timeline
 //! (AvZ effect ticks on the zombie's own wave clock).
 //!
-//! Land walkers come from the zmc model. Multi-phase walkers (pool lanes, snorkel, dolphin,
-//! digger, zomboni) are two virtual realizations stepped phase by phase (`chain`); the dancer's
+//! Land walkers come from the zmc model. Diggers, snorkels and dolphin riders are grouped
+//! by the tick of each phase change and merged within each damage box. The dancer's
 //! entrance is its moonwalk cut at the first ice or the summon; DC rows are mean ± 5σ.
 //!
 //! Freezes are tried at their shortest and longest length only, so the extremes are
 //! approximate (sub-pixel).
 
-pub mod chain;
-#[cfg(test)]
-mod gate;
+mod chain;
+pub use chain::edge_x;
 
 use crate::calc::Wave;
-use crate::variants::{Chain, Model, Variant};
+use crate::variants::{Model, Variant};
 use crate::zmc::{self, Walk, ZombieType, UNIT};
-use chain::{DcStep, Path, Pop, Side};
+use chain::{DcStep, Path, Side};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -48,11 +47,6 @@ pub fn spawn(t: ZombieType, wave: Wave) -> (i64, i64) {
     }
 }
 
-/// Whether a variant appears on a wave.
-pub fn exists(v: &Variant, wave: Wave) -> bool {
-    !(v.flag_only && wave == Wave::Normal)
-}
-
 /// Ice ticks that reach a zombie of this wave, sorted. The wave's zombies spawn after the plant
 /// phase of its tick 0, so an ice at 0 misses them.
 fn effective(ice: &[i32]) -> Vec<i32> {
@@ -77,7 +71,7 @@ fn int_x(x: f64) -> i32 {
 
 /// x extremes `(min, max)` of a variant at `tick`, or `None` where the row does not apply.
 pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64)> {
-    if !exists(v, wave) || tick < 0 {
+    if !v.has_trajectory(wave) || tick < 0 {
         return None;
     }
     let ice = effective(ice);
@@ -91,7 +85,7 @@ pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64
             let (lo, hi) = land(v.base).dx_at(&rel(&ice), i64::from(tick));
             Some((to_x(s0, hi), to_x(s1, lo)))
         }
-        _ => side_track(v, wave, &ice, tick).at(tick),
+        _ => side_track(v, wave, &ice, tick, true).at(tick),
     }
 }
 
@@ -99,7 +93,7 @@ pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64
 /// the whole batch cannot be inside `[lo, hi]` may be left out (`None`): before the slowest
 /// realization is within 3 px of `hi` and after the fastest is 2 px left of `lo`.
 pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -> Track {
-    if !exists(v, wave) {
+    if !v.has_trajectory(wave) {
         return Track { x: vec![] };
     }
     let ice = effective(ice);
@@ -123,24 +117,19 @@ pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -
                 .collect();
             Track { x }
         }
-        Model::Chain(Chain::Duck, _) => {
+        Model::Duck if v.base == ZombieType::Regular => {
             let t_end = bounds.map_or(i32::MAX, |(lo, _)| duck_cut(v, wave, &ice, lo));
-            side_track(v, wave, &ice, t_end)
+            side_track(v, wave, &ice, t_end, true)
         }
-        _ => side_track(v, wave, &ice, i32::MAX),
+        _ => side_track(v, wave, &ice, i32::MAX, true),
     }
 }
 
 // The pool-lane walk is long and costly; stop it once the top-speed realization (at or behind the
 // fastest side) is 5 px left of `lo`.
 fn duck_cut(v: &Variant, wave: Wave, ice: &[i32], lo: i32) -> i32 {
-    let speed = zmc::zombie_data(v.base).speed.1;
-    let pop = Pop {
-        spawn: spawn(v.base, wave),
-        lock: Some(*speed.numer() as f32 / *speed.denom() as f32),
-    };
-    let p = chain::duck(v.base, Side::Fast, &pop, ice, i32::MAX);
-    p.x.iter()
+    let p = chain::duck(Side::Fast, spawn(v.base, wave).0, ice, i32::MAX, true);
+    p.iter()
         .position(|&x| x < lo as f64 - 5.0)
         .map_or(i32::MAX, |i| i as i32)
 }
@@ -148,7 +137,7 @@ fn duck_cut(v: &Variant, wave: Wave, ice: &[i32], lo: i32) -> i32 {
 /// x extremes of a variant's motion at `tick`, without the row's limits (damage-domain arrival,
 /// phases, explosions); `None` once a realization is gone.
 pub fn x_motion(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64)> {
-    if tick < 0 {
+    if !v.has_trajectory(wave) || tick < 0 {
         return None;
     }
     let ice = effective(ice);
@@ -158,12 +147,7 @@ pub fn x_motion(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64,
             let (lo, hi) = land(v.base).dx_at(&rel(&ice), i64::from(tick));
             Some((to_x(s0, hi), to_x(s1, lo)))
         }
-        _ => {
-            let (f, s, _) = sides(v, wave, &ice, tick);
-            let t = tick as usize;
-            let (a, b) = (*f.x.get(t)?, *s.x.get(t)?);
-            Some((a.min(b), a.max(b)))
-        }
+        _ => side_track(v, wave, &ice, tick, false).at(tick),
     }
 }
 
@@ -343,73 +327,68 @@ const DC_SWIM: DcStep = DcStep {
     max: 0.37 * 0.55494,
 };
 
-// Both virtual realizations of a non-zmc variant up to `t_end`, and the row's phase mask.
-fn sides(v: &Variant, wave: Wave, ice: &[i32], t_end: i32) -> (Path, Path, u8) {
-    let pop = Pop {
-        spawn: spawn(v.base, wave),
-        lock: None,
-    };
-    let run = |side: Side| -> Path {
-        match v.model {
-            Model::Chain(kind, _) => match kind {
-                Chain::Zomboni => chain::zomboni(side, &pop, t_end),
-                Chain::Snorkel => chain::snorkel(side, &pop, ice, t_end),
-                Chain::Dolphin => chain::dolphin(side, &pop, ice, t_end),
-                Chain::Digger => chain::digger(side, &pop, ice, t_end),
-                Chain::Duck => chain::duck(v.base, side, &pop, ice, t_end),
-            },
-            Model::Dc { pool } => {
-                let land = if v.base == ZombieType::DCSlow {
-                    DC_DANCE
-                } else {
-                    DC_WALK
-                };
-                chain::dc(side, &pop, ice, land, pool.then_some(DC_SWIM), t_end)
-            }
-            Model::Dancing => dancing(side, &pop, ice, t_end),
-            Model::Walk => chain::constant(v.base, side, &pop, ice, t_end),
+// Keep damage-domain and phase filtering out of raw motion queries.
+fn side_track(v: &Variant, wave: Wave, ice: &[i32], t_end: i32, filtered: bool) -> Track {
+    let spawn = spawn(v.base, wave);
+    let phases = |alt| chain::cohort::track(v.base, spawn, ice, t_end, filtered.then_some(alt));
+    let mut track = match v.model {
+        Model::Snorkel { ashore } => phases(ashore),
+        Model::Dolphin { swimming } => phases(swimming),
+        Model::Digger { returning } => phases(returning),
+        Model::Duck if v.base == ZombieType::Flag => {
+            chain::cohort::track(v.base, spawn, ice, t_end, None)
         }
+        Model::Duck => pair(spawn, |side, x| chain::duck(side, x, ice, t_end, false)),
+        Model::Zomboni => pair(spawn, |side, x| chain::zomboni(side, x, t_end)),
+        Model::Dc { pool } => {
+            let land = if v.base == ZombieType::DCSlow {
+                DC_DANCE
+            } else {
+                DC_WALK
+            };
+            pair(spawn, |side, x| {
+                chain::dc(side, x, ice, land, pool.then_some(DC_SWIM), t_end)
+            })
+        }
+        Model::Dancing => pair(spawn, |side, x| dancing(side, x, ice, t_end)),
+        Model::Walk => pair(spawn, |side, x| {
+            chain::constant(v.base, side, x, ice, t_end)
+        }),
+        Model::Hypothetical => unreachable!("no natural trajectory"),
     };
-    let (f, s) = rayon::join(|| run(Side::Fast), || run(Side::Slow));
-    let mask = match v.model {
-        Model::Chain(_, m) => m,
-        _ => u8::MAX,
-    };
-    (f, s, mask)
+    if filtered {
+        for x in &mut track.x {
+            if x.is_some_and(|(lo, _)| int_x(lo) <= v.dmg_range.1) {
+                break;
+            }
+            *x = None;
+        }
+    }
+    track
+}
+
+fn pair(spawn: (i64, i64), run: impl Fn(Side, i64) -> Path + Sync) -> Track {
+    let (f, s) = rayon::join(|| run(Side::Fast, spawn.0), || run(Side::Slow, spawn.1));
+    Track {
+        x: f.into_iter()
+            .zip(s)
+            .map(|(a, b)| Some((a.min(b), a.max(b))))
+            .collect(),
+    }
 }
 
 // The dancer's moonwalk has one speed and is stopped for good by the first freeze (its
 // animation rate stays 0) or by the summon.
-fn dancing(side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
+fn dancing(side: Side, x0: i64, ice: &[i32], t_end: i32) -> Path {
     let t_end = t_end.min(DANCING_END) as i64;
-    let (stop, x0) = match side {
-        Side::Fast => (DANCING_STOP.1, pop.spawn.0),
-        Side::Slow => (DANCING_STOP.0, pop.spawn.1),
+    let stop = match side {
+        Side::Fast => DANCING_STOP.1,
+        Side::Slow => DANCING_STOP.0,
     };
     let stop = ice.first().map_or(stop, |&i| stop.min(i64::from(i) - 1));
     let (lo, hi) = land(ZombieType::Dancing).dx_all(&[], stop.max(0));
     let d = if side == Side::Fast { hi } else { lo };
-    let x: Vec<f64> = (0..=t_end)
+    (0..=t_end)
         .map(|t| to_x(x0, d[t.min(stop.max(0)) as usize]))
-        .collect();
-    Path {
-        phase: vec![1; x.len()],
-        x,
-    }
-}
-
-fn side_track(v: &Variant, wave: Wave, ice: &[i32], t_end: i32) -> Track {
-    let (f, s, mask) = sides(v, wave, ice, t_end);
-    let n = f.x.len().min(s.x.len());
-    let mut arrived = false;
-    let x = (0..n)
-        .map(|t| {
-            let (a, b) = (f.x[t], s.x[t]);
-            let (lo, hi) = (a.min(b), a.max(b));
-            arrived |= int_x(lo) <= v.dmg_range.1;
-            let on = mask & (1 << f.phase[t]) != 0 || mask & (1 << s.phase[t]) != 0;
-            (arrived && on).then_some((lo, hi))
-        })
-        .collect();
-    Track { x }
+        .collect()
 }

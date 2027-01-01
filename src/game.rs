@@ -1,5 +1,6 @@
 #[cfg(test)]
 use crate::constants;
+use crate::zmc::{self, ZombieType};
 use std::{cmp, ops::Add};
 
 mod batch;
@@ -11,24 +12,22 @@ pub use batch::ImpBatch;
 pub use throw::IceTimeline;
 
 const GRAVITY: Vec2 = Vec2 { x: 0., y: -0.05 };
-const COL_WIDTH: i32 = 80;
-const COB_RADIUS: i32 = 115;
-const COB_HIT_RANGE: i32 = 1;
-const DOOM_RADIUS: i32 = 250;
-const DOOM_HIT_RANGE: i32 = 3;
-const GARG_THROW_IMP_THRES: f32 = 400.;
+pub(crate) const COL_WIDTH: i32 = 80;
+pub(crate) const COB_RADIUS: i32 = 115;
+pub(crate) const COB_HIT_RANGE: i32 = 1;
+pub(crate) const DOOM_RADIUS: i32 = 250;
+pub(crate) const DOOM_HIT_RANGE: i32 = 3;
+pub(crate) const GARG_THROW_IMP_THRES: f32 = 400.;
 const IMP_DEFENSE_SHIFT: IntVec2 = IntVec2 { x: 36, y: 0 };
 const IMP_DEFENSE_WIDTH: i32 = 42;
 const IMP_DEFENSE_HEIGHT: i32 = 115;
-pub const MIN_GARG_X: f32 = -152.; // 如果 x <= -152., 巨人将进家
+pub const MIN_GARG_X: f32 = crate::positions::edge_x(ZombieType::Gargantuar) as f32;
 pub const MAX_GARG_X: f32 = 854.;
 pub const ICE_SLOW_TOTAL_TIME: i32 = 2000;
-const FLOAT_INT_DIFF_TOLERANCE: f32 = 0.01;
-const GARG_DEFENSE_SHIFT: IntVec2 = IntVec2 { x: -17, y: -38 };
-const GARG_DEFENSE_WIDTH: i32 = 125;
-const GARG_DEFENSE_HEIGHT: i32 = 154;
-const MAX_HIT_COL_PIXEL: i32 = 799;
-const COB_HIT_SCAN_RANGE: i32 = 300;
+pub(crate) const MAX_HIT_COL_PIXEL: i32 = 799;
+pub(crate) const MAX_HIT_COL: f64 = MAX_HIT_COL_PIXEL as f64 / COL_WIDTH as f64;
+pub(crate) const ROOF_FLAT_X: i32 = 400;
+pub(crate) const ROOF_SLOPE_WIDTH: i32 = 4;
 
 #[derive(Debug)]
 struct Vec2 {
@@ -107,7 +106,7 @@ fn circle_rectangle_intersect(
     ((*cir_x - x).pow(2) + (*cir_y - y).pow(2)) <= radius.pow(2)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub enum DelayMode {
     Delay1, // 拦下行
     Delay2, // 拦两行（本行 + 下行）
@@ -148,51 +147,30 @@ impl Scene {
     }
 
     pub fn garg_rows_for_cob(&self, hit_row: i32) -> Vec<i32> {
-        let mut garg_rows = self
-            .hittable_rows(hit_row, COB_HIT_RANGE)
-            .into_iter()
-            .collect::<Vec<i32>>();
-        garg_rows.sort();
-        garg_rows
+        self.hittable_rows(hit_row, COB_HIT_RANGE)
     }
 
     pub fn garg_rows_for_doom(&self, doom_row: i32) -> Vec<i32> {
-        let mut garg_rows = self
-            .hittable_rows(doom_row, DOOM_HIT_RANGE)
-            .into_iter()
-            .collect::<Vec<i32>>();
-        garg_rows.sort();
-        garg_rows
+        self.hittable_rows(doom_row, DOOM_HIT_RANGE)
     }
 
     fn hittable_rows(&self, hit_row: i32, hit_range: i32) -> Vec<i32> {
-        let garg_rows = match self {
-            Scene::DE | Scene::RE => vec![1, 2, 3, 4, 5],
-            Scene::PE => vec![1, 2, 5, 6],
+        let garg_rows: &[i32] = match self {
+            Scene::DE | Scene::RE => &[1, 2, 3, 4, 5],
+            Scene::PE => &[1, 2, 5, 6],
         };
         garg_rows
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&v| (v - hit_row).abs() <= hit_range)
             .collect()
     }
 
-    pub fn default_delay_mode(&self, hit_col: f32, cob_col: Option<i32>) -> DelayMode {
+    pub fn default_delay_mode(&self, pixel: i32, cob_col: Option<i32>) -> DelayMode {
         match self {
-            Scene::DE => {
-                if hit_col <= 5. {
-                    DelayMode::Delay3
-                } else {
-                    DelayMode::Delay2
-                }
-            }
-            Scene::PE => DelayMode::Delay2,
-            Scene::RE => {
-                if hit_col <= 5. || cob_col.expect(&t!("need_cob_col")) <= 4 {
-                    DelayMode::Delay3
-                } else {
-                    DelayMode::Delay2
-                }
-            }
+            Scene::DE | Scene::RE if pixel <= 5 * COL_WIDTH => DelayMode::Delay3,
+            Scene::RE if cob_col.is_some_and(|c| c <= 4) => DelayMode::Delay3,
+            _ => DelayMode::Delay2,
         }
     }
 
@@ -219,14 +197,14 @@ impl Scene {
         }
     }
 
-    fn row_height(&self) -> i32 {
+    pub(crate) fn row_height(&self) -> i32 {
         match self {
             Scene::DE => 100,
             Scene::PE | Scene::RE => 85,
         }
     }
 
-    fn zombie_base_y(&self) -> i32 {
+    pub(crate) fn zombie_base_y(&self) -> i32 {
         match self {
             Scene::DE | Scene::PE => 50,
             Scene::RE => 40,
@@ -238,23 +216,20 @@ impl Scene {
     }
 }
 
-#[derive(Clone)]
-pub enum Cob {
-    Ground { row: i32, col: f32 },
-    Roof { row: i32, col: f32, cob_col: i32 },
+pub struct Cob {
+    pub row: i32,
+    pub pixel: i32,
+    pub cob_col: Option<i32>,
 }
 
-impl Cob {
-    pub fn row(&self) -> i32 {
-        match self {
-            Cob::Ground { row, .. } | Cob::Roof { row, .. } => *row,
-        }
-    }
-    pub fn col(&self) -> f32 {
-        match self {
-            Cob::Ground { col, .. } | Cob::Roof { col, .. } => *col,
-        }
-    }
+pub(crate) fn pixel_to_col(pixel: i32) -> f32 {
+    pixel as f32 / COL_WIDTH as f32
+}
+
+pub(crate) fn hit_pixel(col: f64) -> Option<i32> {
+    (0.0..=MAX_HIT_COL)
+        .contains(&col)
+        .then(|| (col * COL_WIDTH as f64).round() as i32)
 }
 
 pub struct Doom {
@@ -268,12 +243,10 @@ pub struct Explode {
     hittable_rows: Vec<i32>,
 }
 
+pub(crate) const COB_X_SHIFT: i32 = 7;
+
 fn cob_explode_x(x: i32) -> i32 {
-    if x >= 7 {
-        x - 7
-    } else {
-        x - 6
-    }
+    x - COB_X_SHIFT + i32::from(x < COB_X_SHIFT)
 }
 
 /// Roof cob explosion center for landing pixel `x` (= round(col * 80)), target row `row` and
@@ -311,7 +284,7 @@ pub fn roof_cob_center(x: i32, row: i32, cob_col: i32) -> IntVec2 {
     }
 }
 
-fn cob_center(scene: &Scene, row: i32, x: i32, cob_col: Option<i32>) -> IntVec2 {
+pub(crate) fn cob_center(scene: &Scene, row: i32, x: i32, cob_col: Option<i32>) -> IntVec2 {
     match cob_col {
         Some(cob_col) if scene.is_roof() => roof_cob_center(x, row, cob_col),
         _ => IntVec2 {
@@ -321,34 +294,33 @@ fn cob_center(scene: &Scene, row: i32, x: i32, cob_col: Option<i32>) -> IntVec2 
     }
 }
 
+/// Plant center (mY + 40), including the roof's GridToPixelY slope.
+pub(crate) fn doom_center_y(scene: &Scene, row: i32, col: i32) -> i32 {
+    let slope = if scene.is_roof() {
+        20 * (6 - col).max(0)
+    } else {
+        0
+    };
+    scene.zombie_base_y() + (row - 1) * scene.row_height() + 70 + slope
+}
+
 impl Explode {
     pub fn of_cob(cob: &Cob, scene: &Scene) -> Explode {
-        let x = (cob.col() * COL_WIDTH as f32).round() as i32;
-        let cob_col = match cob {
-            Cob::Ground { .. } => None,
-            Cob::Roof { cob_col, .. } => Some(*cob_col),
-        };
         Explode {
             range: Circle {
-                center: cob_center(scene, cob.row(), x, cob_col),
+                center: cob_center(scene, cob.row, cob.pixel, cob.cob_col),
                 radius: COB_RADIUS,
             },
-            hittable_rows: scene.hittable_rows(cob.row(), COB_HIT_RANGE),
+            hittable_rows: scene.hittable_rows(cob.row, COB_HIT_RANGE),
         }
     }
 
     pub fn of_doom(Doom { row, col }: &Doom, scene: &Scene) -> Explode {
-        // Plant center: mY + 40 with the roof's GridToPixelY slope for columns left of 6.
-        let y = if scene.is_roof() {
-            110 + (row - 1) * scene.row_height() + 20 * cmp::max(0, 6 - col)
-        } else {
-            120 + (row - 1) * scene.row_height()
-        };
         Explode {
             range: Circle {
                 center: IntVec2 {
                     x: col * COL_WIDTH,
-                    y,
+                    y: doom_center_y(scene, *row, *col),
                 },
                 radius: DOOM_RADIUS,
             },
@@ -357,87 +329,82 @@ impl Explode {
     }
 }
 
-fn cob_hits_garg(
-    scene: &Scene,
-    cob_row: i32,
-    x: i32,
-    cob_col: Option<i32>,
-    garg_x: i32,
-    garg_row: i32,
-) -> bool {
-    let rect = Rectangle {
-        upper_left: IntVec2 {
-            x: garg_x,
-            y: scene.zombie_base_y() + (garg_row - 1) * scene.row_height(),
-        } + GARG_DEFENSE_SHIFT,
-        width: GARG_DEFENSE_WIDTH,
-        height: GARG_DEFENSE_HEIGHT,
-    };
-    circle_rectangle_intersect(
-        &Circle {
-            center: cob_center(scene, cob_row, x, cob_col),
-            radius: COB_RADIUS,
-        },
-        &rect,
-    )
+#[derive(Clone, Copy)]
+pub enum Landing {
+    Hit,
+    NoHit,
 }
 
-/// Cob rows for which a garg at `rel` to the cob row exists on the board.
-fn cob_rows_for_rel(scene: &Scene, rel: RelRow) -> Vec<i32> {
+/// For each cob row with all requested neighbours, find a legal landing pixel.
+/// A missing pixel means the requested hit or miss is impossible on that row.
+pub fn landing_xs(
+    scene: &Scene,
+    cob_col: Option<i32>,
+    garg_x: f32,
+    relations: &[RelRow],
+    mode: Landing,
+) -> Vec<(i32, Option<i32>)> {
     let rows = scene.all_rows();
+    // The roof slope depends on mPosX, while the hitbox uses the truncated mX.
+    let y = scene.zombie_base_y() + roof_y_shift(garg_x, scene.is_roof()) as i32;
+    let x = garg_x as i32;
+    let garg = zmc::zombie_data(ZombieType::Gargantuar);
+    let (left, right) = garg.def_x;
+    let (top, bottom) = garg.def_y;
+    let first = (x + left - COB_RADIUS).max(0);
+    let last = (x + right + COB_RADIUS + COB_X_SHIFT).min(MAX_HIT_COL_PIXEL);
     rows.iter()
         .copied()
-        .filter(|r| rows.contains(&(r + rel.offset())))
-        .collect()
-}
-
-/// For each cob row with a garg at `rel` to it: the smallest landing pixel such that every
-/// landing pixel from it up to `garg_x` hits that garg (truncated mX).
-pub fn hit_landing_xs(
-    scene: &Scene,
-    cob_col: Option<i32>,
-    garg_x: i32,
-    rel: RelRow,
-) -> Vec<(i32, i32)> {
-    cob_rows_for_rel(scene, rel)
-        .into_iter()
-        .map(|cob_row| {
-            let hits =
-                |x: i32| cob_hits_garg(scene, cob_row, x, cob_col, garg_x, cob_row + rel.offset());
-            let lowest = garg_x - COB_HIT_SCAN_RANGE;
-            let mut x = garg_x;
-            while x > lowest && !hits(x) {
-                x -= 1;
+        .filter(|row| relations.iter().all(|r| rows.contains(&(row + r.offset()))))
+        .map(|row| {
+            if garg_x <= MIN_GARG_X {
+                return (
+                    row,
+                    matches!(mode, Landing::NoHit).then_some(MAX_HIT_COL_PIXEL),
+                );
             }
-            while x > lowest && hits(x - 1) {
-                x -= 1;
-            }
-            (cob_row, x)
+            let targets = relations
+                .iter()
+                .map(|r| Rectangle {
+                    upper_left: IntVec2 {
+                        x: x + left,
+                        y: y + (row + r.offset() - 1) * scene.row_height() + top,
+                    },
+                    width: right - left,
+                    height: bottom - top,
+                })
+                .collect::<Vec<_>>();
+            let hit = |&pixel: &i32| {
+                let circle = Circle {
+                    center: cob_center(scene, row, pixel, cob_col),
+                    radius: COB_RADIUS,
+                };
+                let hits = |rect: &Rectangle| circle_rectangle_intersect(&circle, rect);
+                match mode {
+                    Landing::Hit => targets.iter().all(hits),
+                    Landing::NoHit => targets.iter().any(hits),
+                }
+            };
+            let pixel = match mode {
+                Landing::Hit => {
+                    // Roof height changes can split the hit interval. Use the run nearest the garg.
+                    (first..=x.clamp(0, MAX_HIT_COL_PIXEL))
+                        .rev()
+                        .skip_while(|x| !hit(x))
+                        .take_while(hit)
+                        .last()
+                }
+                Landing::NoHit => match (first..=last).find(hit) {
+                    Some(0) => None,
+                    Some(x) => Some(x - 1),
+                    None => Some(MAX_HIT_COL_PIXEL),
+                },
+            };
+            (row, pixel)
         })
         .collect()
 }
 
-/// For each cob row with a garg at `rel` to it: the largest landing pixel such that no landing
-/// pixel from the far left up to it hits that garg (truncated mX).
-pub fn nohit_landing_xs(
-    scene: &Scene,
-    cob_col: Option<i32>,
-    garg_x: i32,
-    rel: RelRow,
-) -> Vec<(i32, i32)> {
-    cob_rows_for_rel(scene, rel)
-        .into_iter()
-        .map(|cob_row| {
-            let hits =
-                |x: i32| cob_hits_garg(scene, cob_row, x, cob_col, garg_x, cob_row + rel.offset());
-            let mut x = cmp::max(garg_x - COB_HIT_SCAN_RANGE, 0);
-            while x < cmp::max(garg_x, MAX_HIT_COL_PIXEL) && !hits(x) {
-                x += 1;
-            }
-            (cob_row, x - 1)
-        })
-        .collect()
-}
 #[derive(Debug)]
 #[cfg_attr(not(test), allow(dead_code))]
 enum ImpState {
@@ -480,11 +447,11 @@ impl Position {
     }
 }
 
-fn roof_y_shift(x: f32, roof: bool) -> f32 {
-    if !roof || x >= 400. {
+pub(crate) fn roof_y_shift(x: f32, roof: bool) -> f32 {
+    if !roof || x >= ROOF_FLAT_X as f32 {
         0.
     } else {
-        (400. - x) / 4.
+        (ROOF_FLAT_X as f32 - x) / ROOF_SLOPE_WIDTH as f32
     }
 }
 
@@ -742,36 +709,9 @@ impl Intercept {
     }
 }
 
-pub enum GargXRange {
-    /// No garg in the range throws (x <= 400).
-    Cancelled,
-    /// Gargs at x <= 400 are in the range; they do not throw and are left out.
-    Clipped {
-        min: f32,
-        max: f32,
-    },
-    Ok {
-        min: f32,
-        max: f32,
-    },
-}
-
-impl GargXRange {
-    pub fn of_min_max_garg_pos(min_max_garg_pos: (f32, f32)) -> GargXRange {
-        let (min, max) = min_max_garg_pos;
-        if max <= GARG_THROW_IMP_THRES {
-            GargXRange::Cancelled
-        } else if min <= GARG_THROW_IMP_THRES {
-            GargXRange::Clipped { min, max }
-        } else {
-            GargXRange::Ok { min, max }
-        }
-    }
-}
-
 /// Earliest bite over the whole batch, and the ticks at which every explosion hits every imp of
 /// its garg rows.
-pub fn judge(batch: &ImpBatch, explode_and_garg_rows: &[(Explode, &Vec<i32>)]) -> (Eat, Intercept) {
+pub fn judge(batch: &ImpBatch, explode_and_garg_rows: &[(Explode, &[i32])]) -> (Eat, Intercept) {
     let mut intercept = Intercept::Empty;
     for (explode, garg_rows) in explode_and_garg_rows {
         intercept = intercept.merge(batch.intercept(explode, garg_rows));
@@ -854,76 +794,66 @@ fn judge_internal(
 }
 
 pub struct IceAndCobTimes {
-    /// Ice times up to the activation (`0 < t <= cob_time`).
+    /// All effective ice on the wave clock, including ice after activation.
     pub ice_times: Vec<i32>,
-    /// Ice times after the activation; only the throw and the imp see them.
-    pub post_ice_times: Vec<i32>,
     pub cob_time: i32,
 }
 
 impl IceAndCobTimes {
-    pub fn of_ice_times_and_cob_time(
-        ice_times: &[i32],
-        cob_time: i32,
-    ) -> Result<IceAndCobTimes, String> {
-        if cob_time < 0 {
+    fn checked_time(time: i32) -> Result<i32, String> {
+        if time < 0 {
             return Err(format!(
-                "{} ({}: {cob_time})",
+                "{} ({}: {time})",
                 t!("cob_time_should_be_non_negative"),
                 t!("input_error_got")
             ));
         }
+        Ok(time)
+    }
+
+    pub fn of_ice_times_and_cob_time(ice_times: &[i32], cob_time: i32) -> Result<Self, String> {
+        let cob_time = Self::checked_time(cob_time)?;
         let mut ice_times = ice_times
             .iter()
-            .filter(|&&v| v > 0)
-            .cloned()
-            .collect::<Vec<i32>>();
-        ice_times.sort();
+            .copied()
+            .filter(|&v| v > 0)
+            .collect::<Vec<_>>();
+        ice_times.sort_unstable();
         ice_times.dedup();
-        let post_ice_times = ice_times.split_off(ice_times.partition_point(|&v| v <= cob_time));
-        Ok(IceAndCobTimes {
+        Ok(Self {
             ice_times,
-            post_ice_times,
             cob_time,
         })
     }
 
-    /// Ice times that `of_ice_times_and_cob_time` ignores (not after wave start).
     pub fn dropped_ice_times(ice_times: &[i32]) -> Vec<i32> {
-        ice_times.iter().filter(|&&v| v <= 0).cloned().collect()
+        ice_times.iter().copied().filter(|&v| v <= 0).collect()
     }
 
-    /// Every ice time of the wave, before and after the activation.
-    pub fn all_ice_times(&self) -> Vec<i32> {
-        [&self.ice_times[..], &self.post_ice_times[..]].concat()
+    pub fn delayed(&self, delay: i32) -> Result<Self, String> {
+        let time = self
+            .cob_time
+            .checked_add(delay)
+            .ok_or_else(|| t!("cob_time_overflow").to_string())?;
+        Ok(Self {
+            ice_times: self.ice_times.clone(),
+            cob_time: Self::checked_time(time)?,
+        })
+    }
+
+    fn pre_ice(&self) -> &[i32] {
+        &self.ice_times[..self.ice_times.partition_point(|&t| t <= self.cob_time)]
+    }
+
+    pub fn garg_x(&self) -> (f32, f32) {
+        crate::positions::garg_x(self.pre_ice(), self.cob_time)
     }
 
     /// The wave's ice on the activation clock.
     pub fn timeline(&self) -> IceTimeline {
-        let rel = |v: &Vec<i32>| v.iter().map(|t| t - self.cob_time).collect::<Vec<_>>();
-        IceTimeline::new(&rel(&self.ice_times), &rel(&self.post_ice_times))
-    }
-}
-
-pub fn min_max_garg_x(
-    IceAndCobTimes {
-        ice_times,
-        cob_time,
-        ..
-    }: &IceAndCobTimes,
-) -> Result<(f32, f32), String> {
-    let (min_x, max_x) = crate::positions::garg_x(ice_times, *cob_time);
-    Ok((min_x, max_x))
-}
-
-pub fn hit_col_matching_int_pixel(unvalidated_hit_col: f32) -> Option<f32> {
-    let pixel = unvalidated_hit_col * 80.;
-    let diff_to_int_pixel = f32::min(pixel - pixel.floor(), pixel.ceil() - pixel);
-    let is_close_enough_to_int = diff_to_int_pixel <= FLOAT_INT_DIFF_TOLERANCE;
-    if is_close_enough_to_int {
-        None
-    } else {
-        Some(pixel.round() / 80.)
+        let pre = self.pre_ice();
+        let rel = |v: &[i32]| v.iter().map(|t| t - self.cob_time).collect::<Vec<_>>();
+        IceTimeline::new(&rel(pre), &rel(&self.ice_times[pre.len()..]))
     }
 }
 
@@ -992,76 +922,13 @@ pub fn reachable_imp_landing_xs(garg_x: f32, scene: &Scene) -> Vec<f32> {
 mod tests {
     use super::*;
 
-    fn ticks(segments: &[(i32, Option<i32>)]) -> Ticks {
-        Ticks {
-            segments: segments.to_vec(),
-        }
-    }
-
     #[test]
-    fn ticks_from_flags_and_display() {
-        let t = Ticks::from_flags(10, &[false, true, true, false, true], false);
-        assert_eq!(t.to_string(), "11~12,14~14");
-        let t = Ticks::from_flags(10, &[true, false, true, true], true);
-        assert_eq!(t.to_string(), "10~10,12+");
-        assert_eq!(
-            Ticks::from_flags(10, &[false, false], false).to_string(),
-            "cannot"
-        );
-    }
-
-    #[test]
-    fn ticks_intersect_shift_and_bounds() {
-        let a = ticks(&[(100, Some(120)), (130, None)]);
-        let b = ticks(&[(110, Some(135)), (140, Some(150))]);
-        assert_eq!(a.intersect(&b).to_string(), "110~120,130~135,140~150");
-        let c = ticks(&[(125, None)]);
-        assert_eq!(a.intersect(&c).to_string(), "130+");
-        let mut d = a.clone();
-        d.shift(1);
-        assert_eq!(d.to_string(), "101~121,131+");
-        assert_eq!(a.at_or_after(115).to_string(), "115~120,130+");
-        assert_eq!(a.at_or_before(131).to_string(), "100~120,130~131");
-        assert_eq!(a.at_or_before(131).last_tick(), Some(131));
-        assert_eq!(a.at_or_before(99).to_string(), "cannot");
-    }
-
-    #[test]
-    fn ticks_erode() {
-        let a = ticks(&[(0, Some(20)), (25, Some(27)), (30, None)]);
-        // Every tick t with t - s in the set for all s in [100, 105].
-        assert_eq!(a.erode(100, 105).to_string(), "105~120,135+");
-        assert_eq!(a.erode(100, 100).to_string(), "100~120,125~127,130+");
-    }
-
-    #[test]
-    fn ground_hit_distances_match_known_values() {
-        // Ground hit distances 111 (DE above), 118 (PE above), 125 (same/below), for every cob row.
-        let all = |v: Vec<(i32, i32)>, want: i32| v.iter().all(|&(_, x)| x == want);
-        for garg_x in [450, 600, 700, 854] {
-            for (scene, above) in [(Scene::DE, 111), (Scene::PE, 118)] {
-                assert!(all(
-                    hit_landing_xs(&scene, None, garg_x, RelRow::Above),
-                    garg_x - above
-                ));
-                assert!(all(
-                    hit_landing_xs(&scene, None, garg_x, RelRow::Same),
-                    garg_x - 125
-                ));
-                assert!(all(
-                    hit_landing_xs(&scene, None, garg_x, RelRow::Below),
-                    garg_x - 125
-                ));
-                assert!(all(
-                    nohit_landing_xs(&scene, None, garg_x, RelRow::Above),
-                    garg_x - above - 1
-                ));
-                assert!(all(
-                    nohit_landing_xs(&scene, None, garg_x, RelRow::Same),
-                    garg_x - 125 - 1
-                ));
-            }
-        }
+    fn hit_and_nohit_respect_both_edges_of_the_board() {
+        let landing = |x, mode| landing_xs(&Scene::PE, None, x, &[RelRow::Same], mode)[0].1;
+        assert_eq!(landing(0., Landing::Hit), Some(0));
+        assert_eq!(landing(0., Landing::NoHit), None);
+        assert_eq!(landing(MIN_GARG_X, Landing::Hit), None);
+        assert_eq!(landing(MIN_GARG_X, Landing::NoHit), Some(MAX_HIT_COL_PIXEL));
     }
 
     /// Regenerates src/imp_garg_tables.rs from `reachable_imp_landing_xs` over every f32 garg x in

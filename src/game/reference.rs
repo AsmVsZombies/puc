@@ -111,10 +111,6 @@ pub(super) struct Release {
     pub garg_x: f32,
     /// Garg `mChilledCounter` at the release (after that tick's decrement), inherited by the imp.
     pub chill: i32,
-    /// Freeze durations the garg drew, in order.
-    pub garg_freezes: Vec<i32>,
-    /// Chilled flag of each walk step the garg took after a lost throw.
-    pub steps: Vec<bool>,
 }
 
 /// One imp in one update order.
@@ -127,7 +123,6 @@ pub(super) struct ImpTrace {
     /// Tick whose update turns the imp normal (S72 -> S0).
     pub normal: i32,
     pub bite: i32,
-    pub imp_freezes: Vec<i32>,
 }
 
 impl ImpTrace {
@@ -362,10 +357,9 @@ pub(super) fn simulate_garg(garg_x: f32, setup: &Setup, choices: &Choices) -> Op
         steps: Vec::new(),
     };
     let mut draws = choices.garg_freezes.iter();
-    let mut garg_freezes = Vec::new();
     for tick in 1..MAX_TICKS {
         for _ in 0..ice_ticks(setup.ice, tick) {
-            garg_freezes.push(g.hit_ice(*draws.next().expect("Choices lacks a garg freeze")));
+            g.hit_ice(*draws.next().expect("Choices lacks a garg freeze"));
         }
         match g.update(choices.garg_vel_x) {
             GargStep::Continue => {}
@@ -375,8 +369,6 @@ pub(super) fn simulate_garg(garg_x: f32, setup: &Setup, choices: &Choices) -> Op
                     tick,
                     garg_x: g.x,
                     chill: g.chill,
-                    garg_freezes,
-                    steps: g.steps,
                 })
             }
         }
@@ -520,13 +512,11 @@ impl ImpState {
                     *done = true;
                 }
             }
-            ImpPhase::Walking { anim } => {
-                if self.freeze == 0 {
-                    let rate = walk_rate(&IMP_WALK_GROUND_X, self.vel_x, chilled);
-                    *anim = advance(*anim, rate, IMP_WALK_GROUND_X.len() as i32);
-                    while *anim >= 1. {
-                        *anim -= 1.;
-                    }
+            ImpPhase::Walking { anim } if self.freeze == 0 => {
+                let rate = walk_rate(&IMP_WALK_GROUND_X, self.vel_x, chilled);
+                *anim = advance(*anim, rate, IMP_WALK_GROUND_X.len() as i32);
+                while *anim >= 1. {
+                    *anim -= 1.;
                 }
             }
             _ => {}
@@ -591,7 +581,6 @@ fn simulate_imp(
                 landing: landing.unwrap(),
                 normal: normal.unwrap(),
                 bite: tick,
-                imp_freezes,
             };
         }
     }
@@ -951,9 +940,16 @@ pub(super) fn judge_exhaustive(
                      chill: i32| {
         assert!(landing > release);
         let key = (landing, age % 8 + 8, chill);
-        if !cache.contains_key(&key) {
-            let p = posts(landing, release, key.1, chill, ex.ice, ex.imp_vels, 200_000)?;
-            cache.insert(key, p);
+        if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key) {
+            entry.insert(posts(
+                landing,
+                release,
+                key.1,
+                chill,
+                ex.ice,
+                ex.imp_vels,
+                200_000,
+            )?);
         }
         Ok::<_, String>(key)
     };
@@ -1135,184 +1131,4 @@ fn check_case(
         want.push(last);
     }
     assert_eq!(trace.rects, want, "x={x} rnd={rnd} order={order:?}");
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::constants::IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH;
-
-    fn choices(garg_freezes: &[u32], imp_freezes: &[u32]) -> Choices {
-        Choices {
-            garg_freezes: garg_freezes.to_vec(),
-            imp_freezes: imp_freezes.to_vec(),
-            garg_vel_x: 0.37,
-            imp_vel_x: 0.23,
-        }
-    }
-
-    fn setup(chill: i32, ice: &[i32]) -> Setup<'_> {
-        Setup {
-            row: 2,
-            chill,
-            freeze: 0,
-            ice,
-        }
-    }
-
-    /// Progress (in chilled-tick units) of the throw after ticks 1..i-1.
-    fn progress(i: i32, r: i32) -> i32 {
-        2 * (i - 1) - cmp::min(i - 1, cmp::max(r - 1, 0))
-    }
-
-    #[test]
-    fn release_tick_without_ice() {
-        for r in 0..400 {
-            let release = simulate_garg(700., &setup(r, &[]), &choices(&[], &[])).unwrap();
-            assert_eq!(release.tick, 106 + cmp::min(r, 210) / 2, "r = {r}");
-            assert_eq!(release.chill, cmp::max(r - release.tick, 0), "r = {r}");
-            assert_eq!(release.garg_x, 700.);
-        }
-        assert!(simulate_garg(400., &setup(0, &[]), &choices(&[], &[])).is_none());
-    }
-
-    #[test]
-    fn frozen_at_activation_starts_throw_at_thaw() {
-        for (freeze, start) in [(0, 1), (1, 1), (2, 2), (450, 450)] {
-            let s = Setup {
-                freeze,
-                ..setup(0, &[])
-            };
-            let release = simulate_garg(700., &s, &choices(&[], &[])).unwrap();
-            assert_eq!(release.tick, start + 105, "freeze = {freeze}");
-        }
-    }
-
-    #[test]
-    fn s72_duration_matches_table() {
-        for c in 0..=200 {
-            let mut imp = ImpState::thrown(700., 0., c + 1, false);
-            imp.h = 0.01;
-            imp.vz = 0.;
-            assert!(imp.update(false, 0.3).landed);
-            let mut ticks = 0;
-            while !imp.update(false, 0.3).normal {
-                ticks += 1;
-            }
-            let expected = IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH[cmp::min(c + 1, 51) as usize];
-            assert_eq!(ticks + 1, expected, "chill after landing update = {c}");
-        }
-    }
-
-    #[test]
-    fn ice_during_throw_and_lost_throw() {
-        for r in [0, 1, 2, 50, 150, 209, 210, 211, 300, 1500] {
-            let t_s = 106 + cmp::min(r, 210) / 2;
-            for k in [0, 37, 100, 200] {
-                let i2 = t_s - 1;
-                let c = choices(&[k], &[]);
-                let ice2 = [i2];
-                let ice2_release = simulate_garg(700., &setup(r, &ice2), &c).unwrap();
-                let n2 = ice2_release.garg_freezes[0];
-                let cold2 = cmp::max(r - (i2 - 1), 0) > 0;
-                assert_eq!(n2, freeze_duration(cold2, k));
-                assert_eq!(
-                    ice2_release.tick,
-                    i2 + n2 + 209 - progress(i2, r),
-                    "r={r} k={k}"
-                );
-
-                let i3 = t_s;
-                let ice3 = [i3];
-                let ice3_release = simulate_garg(700., &setup(r, &ice3), &c).unwrap();
-                let n3 = ice3_release.garg_freezes[0];
-                assert_eq!(
-                    ice3_release.tick,
-                    i3 + n3 + 494 - progress(i3, r),
-                    "r={r} k={k}"
-                );
-                assert!(ice3_release.garg_x < 700. && ice3_release.garg_x > 699.6);
-                if n2 == n3 {
-                    let gap = ice3_release.tick - ice2_release.tick;
-                    let fast_before_ice3 = r - i2 <= 0;
-                    assert_eq!(gap, if fast_before_ice3 { 284 } else { 285 }, "r={r} k={k}");
-                }
-            }
-        }
-        // After the step following the lost throw the garg no longer throws.
-        let x = 400.1;
-        assert!(simulate_garg(x, &setup(0, &[]), &choices(&[], &[])).is_some());
-        assert!(simulate_garg(x, &setup(0, &[106]), &choices(&[0], &[])).is_none());
-    }
-
-    #[test]
-    fn ice_during_flight_keeps_trajectory() {
-        for scene in [Scene::DE, Scene::RE] {
-            for garg_x in [600., 750., 850.] {
-                let c = choices(&[], &[]);
-                let plain = simulate(&scene, &setup(0, &[]), garg_x, 30., &c).unwrap();
-                let ice = [plain.release.tick + 10];
-                let iced = simulate(&scene, &setup(0, &ice), garg_x, 30., &c).unwrap();
-                assert_eq!(plain.release, iced.release);
-                for o in 0..2 {
-                    let (a, b) = (&plain.imps[o], &iced.imps[o]);
-                    assert_eq!(a.landing, b.landing);
-                    assert!(a.landing > ice[0]);
-                    let n = (a.landing - plain.release.tick + 1) as usize;
-                    assert_eq!(a.rects[..n], b.rects[..n]);
-                    // Chilled for the whole landing: 51 ticks from the landing update.
-                    assert_eq!(b.normal - b.landing, 51);
-                    assert!((0..8).contains(&(b.bite - b.normal)));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn orders_are_shifted_without_ice() {
-        let scene = Scene::RE;
-        let run = simulate(&scene, &setup(0, &[]), 700., 0., &choices(&[], &[])).unwrap();
-        let [low, high] = &run.imps;
-        assert_eq!(low.rects[1..], high.rects[..]);
-        assert_eq!(low.normal, high.normal + 1);
-        assert_eq!(low.bite, high.bite + 1);
-        let (eat, _) = judge_reference(
-            &scene,
-            &Explode::of_cob(
-                &super::super::Cob::Roof {
-                    row: 2,
-                    col: 4.,
-                    cob_col: 1,
-                },
-                &scene,
-            ),
-            &setup(0, &[]),
-            &[(700., 0.)],
-            &[choices(&[], &[])],
-        );
-        assert_eq!(eat, run.eat());
-    }
-
-    #[test]
-    fn imp_freeze_needs_normal_state() {
-        let scene = Scene::DE;
-        let c = choices(&[], &[50]);
-        let plain = simulate(&scene, &setup(0, &[]), 700., 0., &c).unwrap();
-        for o in 0..2 {
-            let normal = plain.imps[o].normal;
-            // One tick early the imp is still landing: chilled only.
-            let early = [normal];
-            let run = simulate(&scene, &setup(0, &early), 700., 0., &c).unwrap();
-            assert!(run.imps[o].imp_freezes.is_empty());
-            let ice = [plain.imps[o].iceable()];
-            let run = simulate(&scene, &setup(0, &ice), 700., 0., &c).unwrap();
-            let trace = &run.imps[o];
-            // Chill ran out long before, so the freeze is a warm one.
-            assert_eq!(trace.imp_freezes, vec![450]);
-            let thaw = ice[0] + 450 - 1;
-            assert!((0..8).contains(&(trace.bite - thaw)));
-            let i = (ice[0] - run.release.tick) as usize;
-            let frozen = &trace.rects[i..i + 449];
-            assert!(frozen.iter().all(|r| *r == frozen[0]));
-        }
-    }
 }

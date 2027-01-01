@@ -6,11 +6,6 @@ use evalexpr::{eval_with_context_mut, HashMapContext, Value};
 const DEFAULT_SCENE: game::Scene = game::Scene::PE;
 const DEFAULT_COB_TIME: i32 = 318;
 
-enum EvalError {
-    Eval(String),
-    Type(String),
-}
-
 /// Rewrites integer literals as float literals so that `/` is a float division (`9-1/16` is
 /// 8.9375). Identifiers containing digits and literals that already have a fraction or an exponent
 /// are left alone.
@@ -60,1420 +55,493 @@ fn floatify_int_literals(expr: &str) -> String {
     out
 }
 
-fn eval(expr: &str, ctx: &mut HashMapContext) -> Result<Value, EvalError> {
-    eval_with_context_mut(&floatify_int_literals(expr), ctx)
-        .map_err(|e| EvalError::Eval(e.to_string()))
-}
-
-fn eval_as_i32(expr: &str, ctx: &mut HashMapContext) -> Result<i32, EvalError> {
-    match eval(expr, ctx) {
-        Ok(Value::Int(v)) => i32::try_from(v).map_err(|_| EvalError::Type(v.to_string())),
-        Ok(Value::Float(f)) => {
-            let r = f.round();
-            if (f - r).abs() < 1e-6 {
-                i32::try_from(r as i64).map_err(|_| EvalError::Type(f.to_string()))
-            } else {
-                Err(EvalError::Type(f.to_string()))
-            }
-        }
-        Ok(v) => Err(EvalError::Type(v.to_string())),
-        Err(e) => Err(e),
-    }
-}
-
-fn eval_as_f32(expr: &str, ctx: &mut HashMapContext) -> Result<f32, EvalError> {
-    match eval(expr, ctx) {
-        Ok(Value::Int(v)) => Ok(v as f32),
-        Ok(Value::Float(f)) => Ok(f as f32),
-        Ok(v) => Err(EvalError::Type(v.to_string())),
-        Err(e) => Err(e),
-    }
-}
-
-/// Every throwing garg of `garg_rows` in `min_max_garg_x` under the wave's ice; Err (after a
-/// warning) if none throws.
-fn imp_batch(
-    scene: &game::Scene,
-    garg_rows: &[i32],
-    min_max_garg_x: (f32, f32),
-    ice: &game::IceAndCobTimes,
-) -> Result<game::ImpBatch, ()> {
-    let (min, max) = match game::GargXRange::of_min_max_garg_pos(min_max_garg_x) {
-        game::GargXRange::Cancelled => {
-            printer::print_warning(&t!("garg_x_range_cancelled"));
-            return Err(());
-        }
-        game::GargXRange::Clipped { min, max } => {
-            printer::print_warning(&t!("garg_x_range_clipped", max = max));
-            (min, max)
-        }
-        game::GargXRange::Ok { min, max } => (min, max),
-    };
-    game::ImpBatch::of_wave(scene, garg_rows, min, max, ice).ok_or(())
-}
-
-/// Cobs of one result line, each with the garg rows it targets.
-type CobVariant = Vec<(game::Cob, Vec<i32>)>;
-
-struct ParsedGargPos {
-    garg_rows: Vec<i32>,
-    min_max_garg_x: Option<(f32, f32)>,
-}
-
-pub struct Parser {
+struct Parser {
     scene: game::Scene,
-    ice_and_cob_times: game::IceAndCobTimes,
-    min_max_garg_x: (f32, f32),
+    wave: game::IceAndCobTimes,
     eval_context: HashMapContext,
 }
 
-pub enum ParseResult {
-    Unmatched,
-    Ok,
-    Err,
+struct Target {
+    rows: Vec<i32>,
+    x: Option<(f32, f32)>,
 }
 
-impl Default for Parser {
-    fn default() -> Self {
-        let scene = DEFAULT_SCENE;
-        let ice_and_cob_times =
-            game::IceAndCobTimes::of_ice_times_and_cob_time(&[], DEFAULT_COB_TIME).unwrap();
-        let min_max_garg_x = game::min_max_garg_x(&ice_and_cob_times).unwrap();
-        Parser {
-            scene,
-            ice_and_cob_times,
-            min_max_garg_x,
-            eval_context: HashMapContext::new(),
-        }
-    }
+fn invalid(message: &str, input: impl std::fmt::Display) -> String {
+    format!("{message} ({}: {input})", t!("input_error_got"))
 }
 
-impl Parser {
-    pub fn parse_scene(&mut self, input: &str) -> ParseResult {
-        match input {
-            "de" | "ne" => {
-                self.scene = game::Scene::DE;
-                ParseResult::Ok
-            }
-            "pe" | "fe" => {
-                self.scene = game::Scene::PE;
-                ParseResult::Ok
-            }
-            "re" | "me" => {
-                self.scene = game::Scene::RE;
-                ParseResult::Ok
-            }
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_wave(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            ["wave", extra_args @ ..] => match extra_args {
-                [] => {
-                    printer::print_wave_status(&self.ice_and_cob_times, self.min_max_garg_x);
-                    ParseResult::Ok
-                }
-                [ice_times @ .., cob_time] => {
-                    let (Ok(ice_times), Ok(cob_time)) = (
-                        Parser::parse_ice_times(ice_times, &mut self.eval_context),
-                        Parser::parse_cob_time(cob_time, &mut self.eval_context),
-                    ) else {
-                        return ParseResult::Err;
-                    };
-                    let dropped = game::IceAndCobTimes::dropped_ice_times(&ice_times);
-                    if !dropped.is_empty() {
-                        printer::print_warning(&t!(
-                            "ice_times_dropped",
-                            dropped = format!("{:?}", dropped)
-                        ));
-                    }
-                    match game::IceAndCobTimes::of_ice_times_and_cob_time(&ice_times, cob_time) {
-                        Err(err) => {
-                            printer::print_error(err.as_str());
-                            ParseResult::Err
-                        }
-                        Ok(ice_and_cob_times) => match game::min_max_garg_x(&ice_and_cob_times) {
-                            Err(err) => {
-                                printer::print_error(err.as_str());
-                                ParseResult::Err
-                            }
-                            Ok((min_x, max_x)) => {
-                                self.ice_and_cob_times = ice_and_cob_times;
-                                self.min_max_garg_x = (min_x, max_x);
-                                ParseResult::Ok
-                            }
-                        },
-                    }
-                }
-            },
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_delay(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            [command, extra_args @ ..] => {
-                let delay_mode = match *command {
-                    "delay1" => Some(game::DelayMode::Delay1),
-                    "delay2" => Some(game::DelayMode::Delay2),
-                    "delay3" => Some(game::DelayMode::Delay3),
-                    "delay" => None,
-                    _ => {
-                        return ParseResult::Unmatched;
-                    }
-                };
-                // One variant per cob tail column (several when the tail column is 0).
-                let (variants, min_max_garg_x, garg_rows_explicit): (
-                    Vec<CobVariant>,
-                    _,
-                    Option<Vec<i32>>,
-                ) = if !self.scene.is_roof() {
-                    match extra_args {
-                        [">", ..] if *command == "delay" => {
-                            printer::print_error(&t!("need_hit_row_hit_col"));
-                            return ParseResult::Err;
-                        }
-                        [_, ">", ..] if *command == "delay" => {
-                            printer::print_error(&t!("need_hit_col"));
-                            return ParseResult::Err;
-                        }
-                        [hit_row, hit_col, ">", garg_pos_args @ ..] if *command == "delay" => {
-                            let (Ok(hit_row), Ok(hit_col)) = (
-                                Parser::parse_hit_row(
-                                    hit_row,
-                                    &self.scene.all_rows(),
-                                    &mut self.eval_context,
-                                ),
-                                Parser::parse_hit_col(hit_col, &mut self.eval_context),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            let Ok(ParsedGargPos {
-                                garg_rows,
-                                min_max_garg_x,
-                            }) = Parser::parse_garg_pos(
-                                garg_pos_args,
-                                &self.scene.garg_rows_for_cob(hit_row),
-                                &mut self.eval_context,
-                            )
-                            else {
-                                return ParseResult::Err;
-                            };
-                            let cob = game::Cob::Ground {
-                                row: hit_row,
-                                col: hit_col,
-                            };
-                            (
-                                vec![vec![(cob, garg_rows.clone())]],
-                                min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                Some(garg_rows),
-                            )
-                        }
-                        [] => {
-                            printer::print_error(&t!("need_hit_col"));
-                            return ParseResult::Err;
-                        }
-                        [hit_col] => {
-                            let Ok(hit_col) =
-                                Parser::parse_hit_col(hit_col, &mut self.eval_context)
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                vec![self
-                                    .scene
-                                    .hit_row_and_garg_rows_of_delay_mode(
-                                        &delay_mode.unwrap_or(
-                                            self.scene.default_delay_mode(hit_col, None),
-                                        ),
-                                    )
-                                    .iter()
-                                    .map(|(hit_row, garg_rows)| {
-                                        (
-                                            game::Cob::Ground {
-                                                row: *hit_row,
-                                                col: hit_col,
-                                            },
-                                            garg_rows.clone(),
-                                        )
-                                    })
-                                    .collect()],
-                                self.min_max_garg_x,
-                                None,
-                            )
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                } else {
-                    match extra_args {
-                        [">", ..] if *command == "delay" => {
-                            printer::print_error(&t!("need_hit_row_hit_col_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [_, ">", ..] if *command == "delay" => {
-                            printer::print_error(&t!("need_hit_col_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [_, _, ">", ..] if *command == "delay" => {
-                            printer::print_error(&t!("need_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [hit_row, hit_col, cob_col, ">", garg_pos_args @ ..]
-                            if *command == "delay" =>
-                        {
-                            let (Ok(hit_row), Ok(hit_col), Ok(cob_cols)) = (
-                                Parser::parse_hit_row(
-                                    hit_row,
-                                    &self.scene.all_rows(),
-                                    &mut self.eval_context,
-                                ),
-                                Parser::parse_hit_col(hit_col, &mut self.eval_context),
-                                Parser::parse_cob_cols(cob_col, &mut self.eval_context),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            let Ok(ParsedGargPos {
-                                garg_rows,
-                                min_max_garg_x,
-                            }) = Parser::parse_garg_pos(
-                                garg_pos_args,
-                                &self.scene.garg_rows_for_cob(hit_row),
-                                &mut self.eval_context,
-                            )
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                cob_cols
-                                    .iter()
-                                    .map(|&cob_col| {
-                                        let cob = game::Cob::Roof {
-                                            row: hit_row,
-                                            col: hit_col,
-                                            cob_col,
-                                        };
-                                        vec![(cob, garg_rows.clone())]
-                                    })
-                                    .collect(),
-                                min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                Some(garg_rows),
-                            )
-                        }
-                        [] => {
-                            printer::print_error(&t!("need_hit_col_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [_] => {
-                            printer::print_error(&t!("need_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [hit_col, cob_col] => {
-                            let (Ok(hit_col), Ok(cob_cols)) = (
-                                Parser::parse_hit_col(hit_col, &mut self.eval_context),
-                                Parser::parse_cob_cols(cob_col, &mut self.eval_context),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                cob_cols
-                                    .iter()
-                                    .map(|&cob_col| {
-                                        self.scene
-                                            .hit_row_and_garg_rows_of_delay_mode(
-                                                delay_mode.as_ref().unwrap_or(
-                                                    &self
-                                                        .scene
-                                                        .default_delay_mode(hit_col, Some(cob_col)),
-                                                ),
-                                            )
-                                            .iter()
-                                            .map(|(hit_row, garg_rows)| {
-                                                (
-                                                    game::Cob::Roof {
-                                                        row: *hit_row,
-                                                        col: hit_col,
-                                                        cob_col,
-                                                    },
-                                                    garg_rows.clone(),
-                                                )
-                                            })
-                                            .collect()
-                                    })
-                                    .collect(),
-                                self.min_max_garg_x,
-                                None,
-                            )
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                };
-                // Imp landing (eat/iceable) does not depend on the garg row, so one batch over the
-                // union of rows serves every variant.
-                let mut all_garg_rows = variants
-                    .iter()
-                    .flatten()
-                    .flat_map(|(_, rows)| rows.iter().copied())
-                    .collect::<Vec<i32>>();
-                all_garg_rows.sort();
-                all_garg_rows.dedup();
-                let Ok(batch) = imp_batch(
-                    &self.scene,
-                    &all_garg_rows,
-                    min_max_garg_x,
-                    &self.ice_and_cob_times,
-                ) else {
-                    return ParseResult::Err;
-                };
-                let modified = if min_max_garg_x != self.min_max_garg_x {
-                    Some(min_max_garg_x)
-                } else {
-                    None
-                };
-                let lines: Vec<String> = variants
-                    .iter()
-                    .map(|cob_and_garg_rows| {
-                        let explode_and_garg_rows: Vec<(game::Explode, &Vec<i32>)> =
-                            cob_and_garg_rows
-                                .iter()
-                                .map(|(cob, garg_rows)| {
-                                    (game::Explode::of_cob(cob, &self.scene), garg_rows)
-                                })
-                                .collect();
-                        let (eat, intercept) = game::judge(&batch, &explode_and_garg_rows);
-                        let display_garg_rows = match &garg_rows_explicit {
-                            Some(rows) => rows.clone(),
-                            None => {
-                                let mut seen = Vec::new();
-                                for (_, rows) in cob_and_garg_rows {
-                                    for r in rows {
-                                        if !seen.contains(r) {
-                                            seen.push(*r);
-                                        }
-                                    }
-                                }
-                                seen
-                            }
-                        };
-                        printer::format_delay_result(
-                            cob_and_garg_rows,
-                            &display_garg_rows,
-                            &eat,
-                            &intercept,
-                            modified,
-                        )
-                    })
-                    .collect();
-                printer::print_cob_col_lines(&lines);
-                ParseResult::Ok
-            }
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_doom(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            ["doom", extra_args @ ..] => match extra_args {
-                [] => {
-                    printer::print_error(&t!("need_doom_row_doom_col"));
-                    ParseResult::Err
-                }
-                [_] => {
-                    printer::print_error(&t!("need_doom_row"));
-                    ParseResult::Err
-                }
-                [doom_row, doom_col, garg_pos_args @ ..] => {
-                    let (Ok(doom_row), Ok(doom_col)) = (
-                        Parser::parse_doom_row(
-                            doom_row,
-                            &self.scene.all_rows(),
-                            &mut self.eval_context,
-                        ),
-                        Parser::parse_doom_col(doom_col, &mut self.eval_context),
-                    ) else {
-                        return ParseResult::Err;
-                    };
-                    let explode = game::Explode::of_doom(
-                        &game::Doom {
-                            row: doom_row,
-                            col: doom_col,
-                        },
-                        &self.scene,
-                    );
-                    let (garg_rows, min_max_garg_x) = match garg_pos_args {
-                        [] => (self.scene.garg_rows_for_doom(doom_row), self.min_max_garg_x),
-                        [">", garg_pos_args @ ..] => {
-                            let Ok(ParsedGargPos {
-                                garg_rows,
-                                min_max_garg_x,
-                            }) = Parser::parse_garg_pos(
-                                garg_pos_args,
-                                &self.scene.garg_rows_for_doom(doom_row),
-                                &mut self.eval_context,
-                            )
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (garg_rows, min_max_garg_x.unwrap_or(self.min_max_garg_x))
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            return ParseResult::Err;
-                        }
-                    };
-                    let Ok(batch) = imp_batch(
-                        &self.scene,
-                        &garg_rows,
-                        min_max_garg_x,
-                        &self.ice_and_cob_times,
-                    ) else {
-                        return ParseResult::Err;
-                    };
-                    let (mut eat, mut intercept) =
-                        game::judge(&batch, &[(explode.clone(), &garg_rows)]);
-                    eat.shift_to_plant_intercept();
-                    intercept.shift_to_plant_intercept();
-                    printer::print_doom_result(
-                        doom_row,
-                        doom_col,
-                        &garg_rows,
-                        &eat,
-                        &intercept,
-                        if min_max_garg_x != self.min_max_garg_x {
-                            Some(min_max_garg_x)
-                        } else {
-                            None
-                        },
-                    );
-                    ParseResult::Ok
-                }
-            },
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_hit_or_nohit(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            ["hit", extra_args @ ..] | ["nohit", extra_args @ ..] => {
-                let (min_max_garg_x, cob_cols): (_, Vec<Option<i32>>) = if !self.scene.is_roof() {
-                    match extra_args {
-                        [] => (self.min_max_garg_x, vec![None]),
-                        [delay_time] => {
-                            let Ok(delay_time) =
-                                Parser::parse_delay_time(delay_time, &mut self.eval_context)
-                            else {
-                                return ParseResult::Err;
-                            };
-                            match game::IceAndCobTimes::of_ice_times_and_cob_time(
-                                &self.ice_and_cob_times.ice_times,
-                                self.ice_and_cob_times.cob_time + delay_time,
-                            ) {
-                                Err(err) => {
-                                    printer::print_error(err.as_str());
-                                    return ParseResult::Err;
-                                }
-                                Ok(ice_and_cob_times) => {
-                                    match game::min_max_garg_x(&ice_and_cob_times) {
-                                        Err(err) => {
-                                            printer::print_error(err.as_str());
-                                            return ParseResult::Err;
-                                        }
-                                        Ok((min_garg_x, max_garg_x)) => {
-                                            printer::print_delay_status(
-                                                &ice_and_cob_times,
-                                                (min_garg_x, max_garg_x),
-                                            );
-                                            ((min_garg_x, max_garg_x), vec![None])
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                } else {
-                    match extra_args {
-                        [] => {
-                            printer::print_error(&t!("need_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [cob_col] => {
-                            let Ok(cob_cols) =
-                                Parser::parse_cob_cols(cob_col, &mut self.eval_context)
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                self.min_max_garg_x,
-                                cob_cols.into_iter().map(Some).collect(),
-                            )
-                        }
-                        [cob_col, delay_time] => {
-                            let (Ok(delay_time), Ok(cob_cols)) = (
-                                Parser::parse_delay_time(delay_time, &mut self.eval_context),
-                                Parser::parse_cob_cols(cob_col, &mut self.eval_context),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            match game::IceAndCobTimes::of_ice_times_and_cob_time(
-                                &self.ice_and_cob_times.ice_times,
-                                self.ice_and_cob_times.cob_time + delay_time,
-                            ) {
-                                Err(err) => {
-                                    printer::print_error(err.as_str());
-                                    return ParseResult::Err;
-                                }
-                                Ok(ice_and_cob_times) => {
-                                    match game::min_max_garg_x(&ice_and_cob_times) {
-                                        Err(err) => {
-                                            printer::print_error(err.as_str());
-                                            return ParseResult::Err;
-                                        }
-                                        Ok((min_garg_x, max_garg_x)) => {
-                                            printer::print_delay_status(
-                                                &ice_and_cob_times,
-                                                (min_garg_x, max_garg_x),
-                                            );
-                                            (
-                                                (min_garg_x, max_garg_x),
-                                                cob_cols.into_iter().map(Some).collect(),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                };
-                let lines: Vec<String> = cob_cols
-                    .into_iter()
-                    .map(|cob_col| {
-                        if input.starts_with("hit") {
-                            printer::format_hit_landing_x(
-                                &self.scene,
-                                min_max_garg_x.1 as i32,
-                                cob_col,
-                            )
-                        } else {
-                            printer::format_nohit_landing_x(
-                                &self.scene,
-                                min_max_garg_x.0 as i32,
-                                cob_col,
-                            )
-                        }
-                    })
-                    .collect();
-                printer::print_cob_col_lines(&lines);
-                ParseResult::Ok
-            }
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_find_max_delay(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            ["max", extra_args @ ..] => {
-                // One cob list per cob tail column (several when the tail column is 0).
-                let (cob_lists, garg_rows, min_max_garg_x, hit_row): (
-                    Vec<(Option<i32>, Vec<game::Cob>)>,
-                    _,
-                    _,
-                    _,
-                ) = if !self.scene.is_roof() {
-                    match extra_args {
-                        [] | [">", ..] => {
-                            printer::print_error(&t!("need_hit_row_hit_col_range"));
-                            return ParseResult::Err;
-                        }
-                        [_] | [_, ">", ..] => {
-                            printer::print_error(&t!("need_hit_col_range"));
-                            return ParseResult::Err;
-                        }
-                        [hit_row, min_max_hit_col, ">", garg_pos_args @ ..] => {
-                            let (Ok(hit_row), Ok((min_hit_col, max_hit_col))) = (
-                                Parser::parse_hit_row(
-                                    hit_row,
-                                    &self.scene.all_rows(),
-                                    &mut self.eval_context,
-                                ),
-                                Parser::parse_min_max_hit_col(
-                                    min_max_hit_col,
-                                    &mut self.eval_context,
-                                ),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            let Ok(ParsedGargPos {
-                                garg_rows,
-                                min_max_garg_x,
-                            }) = Parser::parse_garg_pos(
-                                garg_pos_args,
-                                &self.scene.garg_rows_for_cob(hit_row),
-                                &mut self.eval_context,
-                            )
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                vec![(
-                                    None,
-                                    ((min_hit_col * 80.).round() as i32
-                                        ..=(max_hit_col * 80.).round() as i32)
-                                        .map(|v| game::Cob::Ground {
-                                            row: hit_row,
-                                            col: v as f32 / 80.,
-                                        })
-                                        .collect::<Vec<game::Cob>>(),
-                                )],
-                                garg_rows,
-                                min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                hit_row,
-                            )
-                        }
-                        _ => {
-                            printer::print_bad_format_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                } else {
-                    match extra_args {
-                        [] | [">", ..] => {
-                            printer::print_error(&t!("need_hit_row_hit_col_range_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [_] | [_, ">", ..] => {
-                            printer::print_error(&t!("need_hit_col_range_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [_, _] | [_, _, ">", ..] => {
-                            printer::print_error(&t!("need_cob_col"));
-                            return ParseResult::Err;
-                        }
-                        [hit_row, min_max_hit_col, cob_col, ">", garg_pos_args @ ..] => {
-                            let (Ok(hit_row), Ok((min_hit_col, max_hit_col)), Ok(cob_cols)) = (
-                                Parser::parse_hit_row(
-                                    hit_row,
-                                    &self.scene.all_rows(),
-                                    &mut self.eval_context,
-                                ),
-                                Parser::parse_min_max_hit_col(
-                                    min_max_hit_col,
-                                    &mut self.eval_context,
-                                ),
-                                Parser::parse_cob_cols(cob_col, &mut self.eval_context),
-                            ) else {
-                                return ParseResult::Err;
-                            };
-                            let Ok(ParsedGargPos {
-                                garg_rows,
-                                min_max_garg_x,
-                            }) = Parser::parse_garg_pos(
-                                garg_pos_args,
-                                &self.scene.garg_rows_for_cob(hit_row),
-                                &mut self.eval_context,
-                            )
-                            else {
-                                return ParseResult::Err;
-                            };
-                            (
-                                cob_cols
-                                    .iter()
-                                    .map(|&cob_col| {
-                                        (
-                                            Some(cob_col),
-                                            ((min_hit_col * 80.).round() as i32
-                                                ..=(max_hit_col * 80.).round() as i32)
-                                                .map(|v| game::Cob::Roof {
-                                                    row: hit_row,
-                                                    col: v as f32 / 80.,
-                                                    cob_col,
-                                                })
-                                                .collect::<Vec<game::Cob>>(),
-                                        )
-                                    })
-                                    .collect(),
-                                garg_rows,
-                                min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                hit_row,
-                            )
-                        }
-                        _ => {
-                            printer::print_bad_format_error();
-                            return ParseResult::Err;
-                        }
-                    }
-                };
-                if cob_lists.iter().any(|(_, list)| list.is_empty()) {
-                    return ParseResult::Err;
-                }
-                let Ok(batch) = imp_batch(
-                    &self.scene,
-                    &garg_rows,
-                    min_max_garg_x,
-                    &self.ice_and_cob_times,
-                ) else {
-                    return ParseResult::Err;
-                };
-                let modified = if min_max_garg_x != self.min_max_garg_x {
-                    Some(min_max_garg_x)
-                } else {
-                    None
-                };
-                let batch_eat = batch.eat();
-                let mut lines = Vec::new();
-                for (cob_col_opt, cob_list) in &cob_lists {
-                    let col_range = (cob_list[0].col(), cob_list.last().unwrap().col());
-                    let mut max_delay: Option<i32> = None;
-                    let mut cob_cols: Vec<f32> = vec![];
-                    let mut eat = game::Eat::Empty;
-                    let mut intercept = game::Intercept::Empty;
-                    for cob in cob_list {
-                        let new_eat = batch_eat;
-                        let new_intercept =
-                            batch.intercept(&game::Explode::of_cob(cob, &self.scene), &garg_rows);
-                        let new_max = game::safe_ticks(&new_eat, &new_intercept)
-                            .and_then(|safe| safe.last_tick());
-                        match (max_delay, new_max) {
-                            (_, None) => {}
-                            (None, Some(new_max)) => {
-                                max_delay = Some(new_max);
-                                cob_cols = vec![cob.col()];
-                                eat = new_eat;
-                                intercept = new_intercept;
-                            }
-                            (Some(prev_max), Some(new_max)) => match new_max.cmp(&prev_max) {
-                                std::cmp::Ordering::Greater => {
-                                    max_delay = Some(new_max);
-                                    cob_cols = vec![cob.col()];
-                                    eat = new_eat;
-                                    intercept = new_intercept;
-                                }
-                                std::cmp::Ordering::Equal => {
-                                    cob_cols.push(cob.col());
-                                }
-                                std::cmp::Ordering::Less => {}
-                            },
-                        };
-                    }
-                    lines.push(match cob_cols.as_mut_slice() {
-                        [] => printer::format_max_no_harmless(
-                            hit_row,
-                            col_range,
-                            *cob_col_opt,
-                            &garg_rows,
-                            modified,
-                        ),
-                        cob_cols => {
-                            cob_cols.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                            printer::format_max_result(
-                                hit_row,
-                                col_range,
-                                *cob_col_opt,
-                                &garg_rows,
-                                cob_cols,
-                                &eat,
-                                &intercept,
-                                modified,
-                            )
-                        }
-                    });
-                }
-                printer::print_cob_col_lines(&lines);
-                ParseResult::Ok
-            }
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    pub fn parse_imp(&mut self, input: &str) -> ParseResult {
-        match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
-            ["imp", extra_args @ ..] => match extra_args {
-                [] => {
-                    printer::print_error(&t!("need_garg_x_or_imp_x"));
-                    ParseResult::Err
-                }
-                ["garg"] => {
-                    printer::print_error(&t!("need_imp_x_range"));
-                    ParseResult::Err
-                }
-                ["garg", imp_x] => {
-                    let is_roof = self.scene.is_roof();
-                    let (min_valid_imp_x, max_valid_imp_x) = constants::imp_x_bounds(is_roof);
-                    match imp_x
-                        .replace('，', ",")
-                        .split(',')
-                        .collect::<Vec<&str>>()
-                        .as_slice()
-                    {
-                        [single_imp_x] => {
-                            let imp_x = match eval_as_i32(single_imp_x, &mut self.eval_context) {
-                                Ok(v) => v,
-                                Err(EvalError::Eval(e)) => {
-                                    printer::print_error(&e);
-                                    return ParseResult::Err;
-                                }
-                                Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
-                                    return ParseResult::Err;
-                                }
-                            };
-                            let Some((min_garg_x, max_garg_x)) =
-                                constants::min_max_garg_pos_of_imp_x_by_scene(imp_x, is_roof)
-                            else {
-                                printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
-                                    imp_x.to_string().as_str(),
-                                );
-                                return ParseResult::Err;
-                            };
-                            printer::print_garg_x_for_imp(
-                                &imp_x.to_string(),
-                                min_garg_x,
-                                max_garg_x,
-                            );
-                            ParseResult::Ok
-                        }
-                        [min_imp_x, max_imp_x] => {
-                            let min_imp_x = match eval_as_i32(min_imp_x, &mut self.eval_context) {
-                                Ok(v) => v,
-                                Err(EvalError::Eval(e)) => {
-                                    printer::print_error(&e);
-                                    return ParseResult::Err;
-                                }
-                                Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
-                                    return ParseResult::Err;
-                                }
-                            };
-                            let max_imp_x = match eval_as_i32(max_imp_x, &mut self.eval_context) {
-                                Ok(v) => v,
-                                Err(EvalError::Eval(e)) => {
-                                    printer::print_error(&e);
-                                    return ParseResult::Err;
-                                }
-                                Err(EvalError::Type(v)) => {
-                                    printer::print_error_with_input(
-                                        &t!("imp_x_should_be_integer"),
-                                        &v,
-                                    );
-                                    return ParseResult::Err;
-                                }
-                            };
-                            let (min_imp_x, max_imp_x) = if min_imp_x <= max_imp_x {
-                                (min_imp_x, max_imp_x)
-                            } else {
-                                (max_imp_x, min_imp_x)
-                            };
-                            let clamped_min_imp_x = min_imp_x.max(min_valid_imp_x);
-                            let clamped_max_imp_x = max_imp_x.min(max_valid_imp_x);
-                            if clamped_min_imp_x > clamped_max_imp_x {
-                                printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
-                                    imp_x,
-                                );
-                                return ParseResult::Err;
-                            }
-                            let Some((range_min, range_max)) =
-                                constants::union_min_max_garg_pos_of_imp_x_range(
-                                    clamped_min_imp_x,
-                                    clamped_max_imp_x,
-                                    is_roof,
-                                )
-                            else {
-                                printer::print_error_with_input(
-                                    &t!(
-                                        "imp_x_should_be_in_range",
-                                        min = min_valid_imp_x,
-                                        max = max_valid_imp_x
-                                    ),
-                                    imp_x,
-                                );
-                                return ParseResult::Err;
-                            };
-                            printer::print_garg_x_for_imp(
-                                &format!("{}~{}", min_imp_x, max_imp_x),
-                                range_min,
-                                range_max,
-                            );
-                            ParseResult::Ok
-                        }
-                        _ => {
-                            printer::print_too_many_arguments_error();
-                            ParseResult::Err
-                        }
-                    }
-                }
-                [garg_x] => {
-                    let garg_x_value = match eval_as_f32(garg_x, &mut self.eval_context) {
-                        Ok(v) => v,
-                        Err(EvalError::Eval(e)) => {
-                            printer::print_error(&e);
-                            return ParseResult::Err;
-                        }
-                        Err(EvalError::Type(v)) => {
-                            printer::print_error_with_input(&t!("garg_x_should_be_number"), &v);
-                            return ParseResult::Err;
-                        }
-                    };
-                    if garg_x_value <= 400.0 {
-                        printer::print_error_with_input(
-                            &t!("min_garg_x_should_be_larger_than_lower_bound", bound = 400),
-                            garg_x,
-                        );
-                        return ParseResult::Err;
-                    }
-                    let imp_x_rnd_0 = game::get_imp_x(garg_x_value, 0.0, &self.scene);
-                    let imp_x_rnd_100 = game::get_imp_x(garg_x_value, 100.0, &self.scene);
-                    printer::print_imp_x_for_garg(garg_x_value, imp_x_rnd_0, imp_x_rnd_100);
-                    ParseResult::Ok
-                }
-                _ => {
-                    printer::print_too_many_arguments_error();
-                    ParseResult::Err
-                }
-            },
-            _ => ParseResult::Unmatched,
-        }
-    }
-
-    fn parse_ice_times(ice_times: &[&str], ctx: &mut HashMapContext) -> Result<Vec<i32>, ()> {
-        match ice_times
-            .iter()
-            .map(|&s| eval_as_i32(s, ctx))
-            .collect::<Result<Vec<i32>, _>>()
-        {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("ice_times_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(ice_times) => Ok(ice_times),
-        }
-    }
-
-    fn parse_cob_time(cob_time: &&str, ctx: &mut HashMapContext) -> Result<i32, ()> {
-        match eval_as_i32(cob_time, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("cob_time_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(cob_time) if cob_time < 0 => {
-                printer::print_error_with_input(
-                    &t!("cob_time_should_be_non_negative"),
-                    cob_time.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(cob_time) => Ok(cob_time),
-        }
-    }
-
-    fn parse_delay_time(delay_time: &&str, ctx: &mut HashMapContext) -> Result<i32, ()> {
-        match eval_as_i32(delay_time, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("delay_time_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(delay) => Ok(delay),
-        }
-    }
-
-    fn parse_hit_row(
-        hit_row: &&str,
-        valid_hit_rows: &[i32],
-        ctx: &mut HashMapContext,
-    ) -> Result<i32, ()> {
-        match eval_as_i32(hit_row, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("hit_row_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(hit_row) if !(valid_hit_rows.contains(&hit_row)) => {
-                printer::print_error_with_input(
-                    &t!(
-                        "hit_row_out_of_range",
-                        range = format!("{:?}", valid_hit_rows)
-                    ),
-                    hit_row.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(hit_row) => Ok(hit_row),
-        }
-    }
-
-    fn parse_hit_col(hit_col: &&str, ctx: &mut HashMapContext) -> Result<f32, ()> {
-        match eval_as_f32(hit_col, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("hit_col_should_be_number"), &v);
-                Err(())
-            }
-            Ok(hit_col) if !((0. ..10.).contains(&hit_col)) => {
-                printer::print_error_with_input(
-                    &t!("hit_col_should_be_in_range"),
-                    hit_col.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(hit_col) => match game::hit_col_matching_int_pixel(hit_col) {
-                None => Ok(hit_col),
-                Some(corrected_hit_col) => {
-                    printer::print_warning(&t!(
-                        "hit_col_times_eighty_not_integer",
-                        col = hit_col,
-                        corrected = corrected_hit_col
-                    ));
-                    Ok(corrected_hit_col)
-                }
-            },
-        }
-    }
-
-    fn parse_min_max_hit_col(
-        min_max_hit_col: &&str,
-        ctx: &mut HashMapContext,
-    ) -> Result<(f32, f32), ()> {
-        match min_max_hit_col
-            .replace('，', ",")
-            .split(',')
-            .collect::<Vec<&str>>()
-            .as_slice()
-        {
-            [] => {
-                printer::print_error(&t!("need_min_max_hit_col"));
-                Err(())
-            }
-            [_] => {
-                printer::print_error(&t!("need_max_hit_col"));
-                Err(())
-            }
-            [min_hit_col, max_hit_col] => {
-                match (
-                    Parser::parse_hit_col(min_hit_col, ctx),
-                    Parser::parse_hit_col(max_hit_col, ctx),
-                ) {
-                    (Err(_), _) | (_, Err(_)) => Err(()),
-                    (Ok(min_hit_col), Ok(max_hit_col)) => {
-                        let min_hit_pixel = (min_hit_col * 80.).round() as i32;
-                        let max_hit_pixel = (max_hit_col * 80.).round() as i32;
-                        if min_hit_pixel > max_hit_pixel {
-                            printer::print_error_with_input(
-                                &t!("min_col_should_be_smaller_than_max_col"),
-                                format!("{}, {}", min_hit_col, max_hit_col).as_str(),
-                            );
-                            return Err(());
-                        }
-                        Ok((min_hit_col, max_hit_col))
-                    }
-                }
-            }
-            _ => {
-                printer::print_too_many_arguments_error();
-                Err(())
-            }
-        }
-    }
-
-    /// Cob tail columns: 1..=8 as given, or all of them for 0.
-    fn parse_cob_cols(cob_col: &&str, ctx: &mut HashMapContext) -> Result<Vec<i32>, ()> {
-        match eval_as_i32(cob_col, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("cob_col_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(0) => Ok((1..=8).collect()),
-            Ok(cob_col) if !((1..=8).contains(&cob_col)) => {
-                printer::print_error_with_input(
-                    &t!("cob_col_should_be_in_range"),
-                    cob_col.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(cob_col) => Ok(vec![cob_col]),
-        }
-    }
-
-    fn parse_doom_row(
-        doom_row: &&str,
-        valid_doom_rows: &[i32],
-        ctx: &mut HashMapContext,
-    ) -> Result<i32, ()> {
-        match eval_as_i32(doom_row, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("doom_row_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(doom_row) if !(valid_doom_rows.contains(&doom_row)) => {
-                printer::print_error_with_input(
-                    &t!(
-                        "doom_row_out_of_range",
-                        range = format!("{:?}", valid_doom_rows)
-                    ),
-                    doom_row.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(doom_row) => Ok(doom_row),
-        }
-    }
-
-    fn parse_doom_col(doom_col: &&str, ctx: &mut HashMapContext) -> Result<i32, ()> {
-        match eval_as_i32(doom_col, ctx) {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("doom_col_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(doom_col) if !((1..=9).contains(&doom_col)) => {
-                printer::print_error_with_input(
-                    &t!("doom_col_should_be_in_range"),
-                    doom_col.to_string().as_str(),
-                );
-                Err(())
-            }
-            Ok(doom_col) => Ok(doom_col),
-        }
-    }
-
-    fn parse_garg_pos(
-        garg_pos_args: &[&str],
-        valid_garg_rows: &[i32],
-        ctx: &mut HashMapContext,
-    ) -> Result<ParsedGargPos, ()> {
-        let (garg_rows, min_max_garg_x) = match garg_pos_args {
-            [] => {
-                printer::print_error(&t!("need_garg_rows_x_range"));
-                (Err(()), Err(()))
-            }
-            [garg_rows] => (
-                Parser::parse_garg_rows(garg_rows, valid_garg_rows, ctx),
-                Ok(None),
-            ),
-            [garg_rows, min_max_garg_x] => (
-                Parser::parse_garg_rows(garg_rows, valid_garg_rows, ctx),
-                Parser::parse_min_max_garg_x(min_max_garg_x, ctx).map(Some),
-            ),
-            _ => {
-                printer::print_too_many_arguments_error();
-                (Err(()), Err(()))
-            }
-        };
-        match (garg_rows, min_max_garg_x) {
-            (Ok(garg_rows), Ok(min_max_garg_x)) => Ok(ParsedGargPos {
-                garg_rows,
-                min_max_garg_x,
-            }),
-            _ => Err(()),
-        }
-    }
-
-    fn parse_garg_rows(
-        garg_rows: &&str,
-        valid_garg_rows: &[i32],
-        ctx: &mut HashMapContext,
-    ) -> Result<Vec<i32>, ()> {
-        match garg_rows
-            .replace('，', ",")
-            .split(',')
-            .map(|s| eval_as_i32(s, ctx))
-            .collect::<Result<Vec<i32>, _>>()
-        {
-            Err(EvalError::Eval(e)) => {
-                printer::print_error(&e);
-                Err(())
-            }
-            Err(EvalError::Type(v)) => {
-                printer::print_error_with_input(&t!("garg_rows_should_be_integer"), &v);
-                Err(())
-            }
-            Ok(garg_rows) => {
-                let filtered_garg_rows = garg_rows
-                    .iter()
-                    .filter(|&v| valid_garg_rows.contains(v))
-                    .cloned()
-                    .collect::<Vec<i32>>();
-                if filtered_garg_rows.is_empty() {
-                    printer::print_error_with_input(
-                        &t!(
-                            "garg_rows_all_out_of_range",
-                            range = format!("{:?}", valid_garg_rows)
-                        ),
-                        format!("{:?}", garg_rows).as_str(),
-                    );
-                    Err(())
-                } else {
-                    Ok(filtered_garg_rows)
-                }
-            }
-        }
-    }
-
-    fn parse_min_max_garg_x(
-        min_max_garg_x: &&str,
-        ctx: &mut HashMapContext,
-    ) -> Result<(f32, f32), ()> {
-        match min_max_garg_x
-            .replace('，', ",")
-            .split(',')
-            .collect::<Vec<&str>>()
-            .as_slice()
-        {
-            [] => {
-                printer::print_error(&t!("need_min_max_garg_x"));
-                Err(())
-            }
-            [_] => {
-                printer::print_error(&t!("need_max_garg_x"));
-                Err(())
-            }
-            [min_garg_x, max_garg_x] => {
-                match (eval_as_f32(min_garg_x, ctx), eval_as_f32(max_garg_x, ctx)) {
-                    (Err(EvalError::Eval(e)), _) | (_, Err(EvalError::Eval(e))) => {
-                        printer::print_error(&e);
-                        Err(())
-                    }
-                    (Err(EvalError::Type(v)), _) => {
-                        printer::print_error_with_input(&t!("min_garg_x_should_be_number"), &v);
-                        Err(())
-                    }
-                    (_, Err(EvalError::Type(v))) => {
-                        printer::print_error_with_input(&t!("max_garg_x_should_be_number"), &v);
-                        Err(())
-                    }
-                    (Ok(min_garg_x), Ok(max_garg_x)) if min_garg_x > max_garg_x => {
-                        printer::print_error_with_input(
-                            &t!("min_garg_x_should_be_smaller_than_max_garg_x"),
-                            format!("{}, {}", min_garg_x, max_garg_x).as_str(),
-                        );
-                        Err(())
-                    }
-                    (Ok(min_garg_x), _) if min_garg_x <= game::MIN_GARG_X => {
-                        printer::print_error_with_input(
-                            &t!(
-                                "min_garg_x_should_be_larger_than_lower_bound",
-                                bound = game::MIN_GARG_X
-                            ),
-                            format!("{}", min_garg_x).as_str(),
-                        );
-                        Err(())
-                    }
-                    (_, Ok(max_garg_x)) if max_garg_x > game::MAX_GARG_X => {
-                        printer::print_error_with_input(
-                            &t!(
-                                "max_garg_x_should_be_smaller_than_upper_bound",
-                                bound = game::MAX_GARG_X
-                            ),
-                            format!("{}", max_garg_x).as_str(),
-                        );
-                        Err(())
-                    }
-                    (Ok(min_garg_x), Ok(max_garg_x)) => Ok((min_garg_x, max_garg_x)),
-                }
-            }
-            _ => {
-                printer::print_too_many_arguments_error();
-                Err(())
-            }
-        }
-    }
-}
-
-/// Run a semicolon-separated interception command string against a fresh
-/// [`Parser`]. Output is written through the `out!`/`errln!` sink (stdout/stderr
-/// for the CLI, or the in-memory capture buffer for the MCP server). Returns
-/// `Err(())` on the first parse error or unknown command (already reported via
-/// the diagnostic sink).
-pub fn run_intercept(command: &str) -> Result<(), ()> {
-    let mut parser = Parser::default();
+/// Run the semicolon-separated commands against a fresh wave. The caller reports errors.
+pub fn run_intercept(command: &str) -> Result<(), String> {
+    let mut parser = Parser {
+        scene: DEFAULT_SCENE,
+        wave: game::IceAndCobTimes::of_ice_times_and_cob_time(&[], DEFAULT_COB_TIME)?,
+        eval_context: HashMapContext::new(),
+    };
     for segment in command.split(';') {
         let line = segment.trim().to_lowercase();
-        if line.is_empty() {
-            continue;
-        }
-        match dispatch(&mut parser, &line) {
-            ParseResult::Ok => continue,
-            ParseResult::Err => return Err(()),
-            ParseResult::Unmatched => {
-                errln!("error: unknown command (got: {})", line);
-                return Err(());
-            }
+        match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [] => continue,
+            ["de" | "ne"] => parser.scene = game::Scene::DE,
+            ["pe" | "fe"] => parser.scene = game::Scene::PE,
+            ["re" | "me"] => parser.scene = game::Scene::RE,
+            ["wave", args @ ..] => parser.wave(args)?,
+            ["hit", args @ ..] => parser.hit(args, game::Landing::Hit)?,
+            ["nohit", args @ ..] => parser.hit(args, game::Landing::NoHit)?,
+            ["delay", args @ ..] => parser.delay(args, None)?,
+            ["delay1", args @ ..] => parser.delay(args, Some(game::DelayMode::Delay1))?,
+            ["delay2", args @ ..] => parser.delay(args, Some(game::DelayMode::Delay2))?,
+            ["delay3", args @ ..] => parser.delay(args, Some(game::DelayMode::Delay3))?,
+            ["doom", args @ ..] => parser.doom(args)?,
+            ["max", args @ ..] => parser.max_delay(args)?,
+            ["imp", args @ ..] => parser.imp(args)?,
+            _ => return Err(invalid("unknown command", line)),
         }
     }
     Ok(())
 }
 
-fn dispatch(parser: &mut Parser, input: &str) -> ParseResult {
-    let dispatchers: [fn(&mut Parser, &str) -> ParseResult; 7] = [
-        Parser::parse_scene,
-        Parser::parse_wave,
-        Parser::parse_delay,
-        Parser::parse_doom,
-        Parser::parse_hit_or_nohit,
-        Parser::parse_find_max_delay,
-        Parser::parse_imp,
-    ];
-    for d in dispatchers {
-        match d(parser, input) {
-            ParseResult::Unmatched => continue,
-            other => return other,
+impl Parser {
+    fn eval(&mut self, expr: &str) -> Result<Value, String> {
+        eval_with_context_mut(&floatify_int_literals(expr), &mut self.eval_context)
+            .map_err(|e| e.to_string())
+    }
+
+    fn integer(&mut self, expr: &str, label: &str) -> Result<i32, String> {
+        let value = self.eval(expr)?;
+        let n = match value {
+            Value::Int(v) => v,
+            Value::Float(f) => {
+                let rounded = f.round();
+                if !f.is_finite() || (f - rounded).abs() >= 1e-6 {
+                    return Err(invalid(&t!(label), value));
+                }
+                rounded as i64
+            }
+            _ => return Err(invalid(&t!(label), value)),
+        };
+        i32::try_from(n).map_err(|_| invalid(&t!(label), value))
+    }
+
+    fn number(&mut self, expr: &str, label: &str) -> Result<f64, String> {
+        let value = self.eval(expr)?;
+        value.as_number().map_err(|_| invalid(&t!(label), value))
+    }
+
+    fn garg_x(&mut self, expr: &str, label: &str) -> Result<f32, String> {
+        let n = self.number(expr, label)? as f32;
+        if n.is_finite() {
+            Ok(n)
+        } else {
+            Err(invalid(&t!(label), expr))
         }
     }
-    ParseResult::Unmatched
+
+    fn wave(&mut self, args: &[&str]) -> Result<(), String> {
+        let Some((cob_time, ice)) = args.split_last() else {
+            printer::print_wave_status(&self.wave, self.wave.garg_x());
+            return Ok(());
+        };
+        let ice = ice
+            .iter()
+            .map(|arg| self.integer(arg, "ice_times_should_be_integer"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cob_time = self.integer(cob_time, "cob_time_should_be_integer")?;
+        self.wave = game::IceAndCobTimes::of_ice_times_and_cob_time(&ice, cob_time)?;
+        let dropped = game::IceAndCobTimes::dropped_ice_times(&ice);
+        if !dropped.is_empty() {
+            printer::print_warning(&t!("ice_times_dropped", dropped = format!("{dropped:?}")));
+        }
+        Ok(())
+    }
+
+    fn tails(&mut self, args: &[&str]) -> Result<Vec<Option<i32>>, String> {
+        match (self.scene.is_roof(), args) {
+            (false, []) => Ok(vec![None]),
+            (true, []) => Err(t!("need_cob_col").to_string()),
+            (true, [arg]) => match self.integer(arg, "cob_col_should_be_integer")? {
+                0 => Ok((1..=8).map(Some).collect()),
+                col @ 1..=8 => Ok(vec![Some(col)]),
+                col => Err(invalid(&t!("cob_col_should_be_in_range"), col)),
+            },
+            _ => Err("too many arguments".into()),
+        }
+    }
+
+    fn hit(&mut self, args: &[&str], mode: game::Landing) -> Result<(), String> {
+        let (tail, delay) = args
+            .split_at_checked(usize::from(self.scene.is_roof()))
+            .ok_or_else(|| t!("need_cob_col").to_string())?;
+        let tails = self.tails(tail)?;
+        let range = match delay {
+            [] => self.wave.garg_x(),
+            [arg] => {
+                let delay = self.integer(arg, "delay_time_should_be_integer")?;
+                let delayed = self.wave.delayed(delay)?;
+                let range = delayed.garg_x();
+                printer::print_delay_status(&delayed, range);
+                range
+            }
+            _ => return Err("too many arguments".into()),
+        };
+        let lines = tails
+            .into_iter()
+            .map(|tail| printer::format_landing_x(&self.scene, mode, range, tail))
+            .collect::<Vec<_>>();
+        printer::print_cob_col_lines(&lines);
+        Ok(())
+    }
+
+    fn hit_row(&mut self, expr: &str) -> Result<i32, String> {
+        let row = self.integer(expr, "hit_row_should_be_integer")?;
+        let valid = self.scene.all_rows();
+        if !valid.contains(&row) {
+            return Err(invalid(
+                &t!("hit_row_out_of_range", range = format!("{valid:?}")),
+                row,
+            ));
+        }
+        Ok(row)
+    }
+
+    // Every downstream query, including a max search, works in whole pixels.
+    fn hit_pixel(&mut self, expr: &str) -> Result<i32, String> {
+        let col = self.number(expr, "hit_col_should_be_number")?;
+        let pixel = game::hit_pixel(col).ok_or_else(|| {
+            invalid(
+                &t!("hit_col_should_be_in_range", max = game::MAX_HIT_COL),
+                col,
+            )
+        })?;
+        if (col * game::COL_WIDTH as f64 - pixel as f64).abs() > 0.01 {
+            printer::print_warning(&t!(
+                "hit_col_times_eighty_not_integer",
+                col = col,
+                corrected = game::pixel_to_col(pixel)
+            ));
+        }
+        Ok(pixel)
+    }
+
+    fn target(&mut self, args: &[&str], valid: &[i32]) -> Result<Target, String> {
+        let Some((rows, range)) = args.split_first() else {
+            return Err(t!("need_garg_rows_x_range").to_string());
+        };
+        let mut selected = Vec::new();
+        for arg in rows.split([',', '，']) {
+            let row = self.integer(arg, "garg_rows_should_be_integer")?;
+            if valid.contains(&row) && !selected.contains(&row) {
+                selected.push(row);
+            }
+        }
+        if selected.is_empty() {
+            return Err(invalid(
+                &t!("garg_rows_all_out_of_range", range = format!("{valid:?}")),
+                rows,
+            ));
+        }
+        let x = match range {
+            [] => None,
+            [pair] => {
+                let (low, high) = pair
+                    .split_once([',', '，'])
+                    .ok_or_else(|| t!("need_max_garg_x").to_string())?;
+                let min = self.garg_x(low, "min_garg_x_should_be_number")?;
+                let max = self.garg_x(high, "max_garg_x_should_be_number")?;
+                if min > max {
+                    return Err(invalid(
+                        &t!("min_garg_x_should_be_smaller_than_max_garg_x"),
+                        pair,
+                    ));
+                }
+                check_garg_x(min, max, game::MIN_GARG_X)?;
+                Some((min, max)).filter(|x| *x != self.wave.garg_x())
+            }
+            _ => return Err("too many arguments".into()),
+        };
+        Ok(Target { rows: selected, x })
+    }
+
+    fn batch(&self, rows: &[i32], x: Option<(f32, f32)>) -> Result<game::ImpBatch, String> {
+        let (min, max) = x.unwrap_or_else(|| self.wave.garg_x());
+        if max <= game::GARG_THROW_IMP_THRES {
+            return Err(t!("garg_x_range_cancelled").to_string());
+        }
+        let batch = game::ImpBatch::of_wave(&self.scene, rows, min, max, &self.wave)
+            .ok_or_else(|| t!("garg_no_rethrow").to_string())?;
+        if min <= game::GARG_THROW_IMP_THRES {
+            printer::print_warning(&t!("garg_x_range_clipped", max = max));
+        }
+        Ok(batch)
+    }
+
+    fn delay(&mut self, args: &[&str], mode: Option<game::DelayMode>) -> Result<(), String> {
+        // One set of shots per tail. On the roof, each tail can have a different default mode.
+        let mut variants = Vec::new();
+        let mut x = None;
+        if let Some(at) = args.iter().position(|&arg| arg == ">") {
+            if mode.is_some() {
+                return Err("bad input format".into());
+            }
+            let (shot, target) = args.split_at(at);
+            let [row, col, tail @ ..] = shot else {
+                return Err(match (self.scene.is_roof(), shot.is_empty()) {
+                    (true, true) => t!("need_hit_row_hit_col_cob_col"),
+                    (true, false) => t!("need_hit_col_cob_col"),
+                    (false, true) => t!("need_hit_row_hit_col"),
+                    (false, false) => t!("need_hit_col"),
+                }
+                .to_string());
+            };
+            let row = self.hit_row(row)?;
+            let pixel = self.hit_pixel(col)?;
+            let tails = self.tails(tail)?;
+            let target = self.target(&target[1..], &self.scene.garg_rows_for_cob(row))?;
+            x = target.x;
+            for cob_col in tails {
+                let cob = game::Cob {
+                    row,
+                    pixel,
+                    cob_col,
+                };
+                variants.push(vec![(cob, target.rows.clone())]);
+            }
+        } else {
+            let Some((col, tail)) = args.split_first() else {
+                return Err(if self.scene.is_roof() {
+                    t!("need_hit_col_cob_col")
+                } else {
+                    t!("need_hit_col")
+                }
+                .to_string());
+            };
+            let pixel = self.hit_pixel(col)?;
+            for cob_col in self.tails(tail)? {
+                let mode = mode.unwrap_or_else(|| self.scene.default_delay_mode(pixel, cob_col));
+                let shots = self
+                    .scene
+                    .hit_row_and_garg_rows_of_delay_mode(&mode)
+                    .into_iter()
+                    .map(|(row, rows)| {
+                        (
+                            game::Cob {
+                                row,
+                                pixel,
+                                cob_col,
+                            },
+                            rows,
+                        )
+                    })
+                    .collect();
+                variants.push(shots);
+            }
+        }
+
+        // All variants have the same throw times, so one batch covers their rows.
+        let all_rows = variants
+            .iter()
+            .flatten()
+            .flat_map(|(_, rows)| rows.iter().copied())
+            .collect::<Vec<_>>();
+        let batch = self.batch(&all_rows, x)?;
+        let mut lines = Vec::with_capacity(variants.len());
+        for shots in variants {
+            let mut display_rows = Vec::new();
+            let mut explosions = Vec::with_capacity(shots.len());
+            for (cob, rows) in &shots {
+                explosions.push((game::Explode::of_cob(cob, &self.scene), rows.as_slice()));
+                for &row in rows {
+                    if !display_rows.contains(&row) {
+                        display_rows.push(row);
+                    }
+                }
+            }
+            let (eat, intercept) = game::judge(&batch, &explosions);
+            lines.push(printer::format_delay_result(
+                &shots,
+                &display_rows,
+                &eat,
+                &intercept,
+                x,
+            ));
+        }
+        printer::print_cob_col_lines(&lines);
+        Ok(())
+    }
+
+    fn doom(&mut self, args: &[&str]) -> Result<(), String> {
+        let [row, col, rest @ ..] = args else {
+            return Err(if args.is_empty() {
+                t!("need_doom_row_doom_col")
+            } else {
+                t!("need_doom_col")
+            }
+            .to_string());
+        };
+        let row = self.integer(row, "doom_row_should_be_integer")?;
+        let valid = self.scene.all_rows();
+        if !valid.contains(&row) {
+            return Err(invalid(
+                &t!("doom_row_out_of_range", range = format!("{valid:?}")),
+                row,
+            ));
+        }
+        let col = self.integer(col, "doom_col_should_be_integer")?;
+        if !(1..=9).contains(&col) {
+            return Err(invalid(&t!("doom_col_should_be_in_range"), col));
+        }
+        let valid = self.scene.garg_rows_for_doom(row);
+        let Target { rows, x } = match rest {
+            [] => Target {
+                rows: valid,
+                x: None,
+            },
+            [">", args @ ..] => self.target(args, &valid)?,
+            _ => return Err("bad input format".into()),
+        };
+        let batch = self.batch(&rows, x)?;
+        let explode = game::Explode::of_doom(&game::Doom { row, col }, &self.scene);
+        let (mut eat, mut intercept) = game::judge(&batch, &[(explode, &rows)]);
+        eat.shift_to_plant_intercept();
+        intercept.shift_to_plant_intercept();
+        printer::print_doom_result(row, col, &rows, &eat, &intercept, x);
+        Ok(())
+    }
+
+    fn max_delay(&mut self, args: &[&str]) -> Result<(), String> {
+        let at = args
+            .iter()
+            .position(|&arg| arg == ">")
+            .unwrap_or(args.len());
+        let (shot, target) = args.split_at(at);
+        let [row, range, tail @ ..] = shot else {
+            return Err(match (self.scene.is_roof(), shot.is_empty()) {
+                (true, true) => t!("need_hit_row_hit_col_range_cob_col"),
+                (true, false) => t!("need_hit_col_range_cob_col"),
+                (false, true) => t!("need_hit_row_hit_col_range"),
+                (false, false) => t!("need_hit_col_range"),
+            }
+            .to_string());
+        };
+        let row = self.hit_row(row)?;
+        let (lo, hi) = range
+            .split_once([',', '，'])
+            .ok_or_else(|| t!("need_max_hit_col").to_string())?;
+        let (lo, hi) = (self.hit_pixel(lo)?, self.hit_pixel(hi)?);
+        if lo > hi {
+            return Err(invalid(
+                &t!("min_col_should_be_smaller_than_max_col"),
+                range,
+            ));
+        }
+        let tails = self.tails(tail)?;
+        let [">", target @ ..] = target else {
+            return Err(t!("need_garg_rows_x_range").to_string());
+        };
+        let Target { rows, x } = self.target(target, &self.scene.garg_rows_for_cob(row))?;
+        let batch = self.batch(&rows, x)?;
+        let eat = batch.eat();
+        let mut lines = Vec::with_capacity(tails.len());
+        for cob_col in tails {
+            let mut best_tick = None;
+            let mut best_pixels = Vec::new();
+            let mut intercept = game::Intercept::Empty;
+            for pixel in lo..=hi {
+                let cob = game::Cob {
+                    row,
+                    pixel,
+                    cob_col,
+                };
+                let candidate = batch.intercept(&game::Explode::of_cob(&cob, &self.scene), &rows);
+                let Some(tick) =
+                    game::safe_ticks(&eat, &candidate).and_then(|safe| safe.last_tick())
+                else {
+                    continue;
+                };
+                if best_tick.is_none_or(|best| tick > best) {
+                    best_tick = Some(tick);
+                    best_pixels.clear();
+                    intercept = candidate;
+                }
+                if best_tick == Some(tick) {
+                    best_pixels.push(pixel);
+                }
+            }
+            let best = best_tick.map(|_| (best_pixels.as_slice(), &eat, &intercept));
+            lines.push(printer::format_max_result(
+                row,
+                (lo, hi),
+                cob_col,
+                &rows,
+                best,
+                x,
+            ));
+        }
+        printer::print_cob_col_lines(&lines);
+        Ok(())
+    }
+
+    fn imp(&mut self, args: &[&str]) -> Result<(), String> {
+        match args {
+            [] => return Err(t!("need_garg_x_or_imp_x").to_string()),
+            ["garg"] => return Err(t!("need_imp_x_range").to_string()),
+            ["garg", range] => {
+                let roof = self.scene.is_roof();
+                let (min, max) = constants::imp_x_bounds(roof);
+                let (label, bounds) = if let Some((a, b)) = range.split_once([',', '，']) {
+                    let a = self.integer(a, "imp_x_should_be_integer")?;
+                    let b = self.integer(b, "imp_x_should_be_integer")?;
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    (
+                        format!("{lo}~{hi}"),
+                        constants::union_min_max_garg_pos_of_imp_x_range(
+                            lo.max(min),
+                            hi.min(max),
+                            roof,
+                        ),
+                    )
+                } else {
+                    let x = self.integer(range, "imp_x_should_be_integer")?;
+                    (
+                        x.to_string(),
+                        constants::min_max_garg_pos_of_imp_x_by_scene(x, roof),
+                    )
+                };
+                let (lo, hi) = bounds.ok_or_else(|| {
+                    invalid(&t!("imp_x_should_be_in_range", min = min, max = max), range)
+                })?;
+                printer::print_garg_x_for_imp(&label, lo, hi);
+            }
+            [arg] => {
+                let x = self.garg_x(arg, "garg_x_should_be_number")?;
+                check_garg_x(x, x, game::GARG_THROW_IMP_THRES)?;
+                let lo = game::get_imp_x(x, 0., &self.scene);
+                let hi = game::get_imp_x(x, 100., &self.scene);
+                printer::print_imp_x_for_garg(x, lo, hi);
+            }
+            _ => return Err("too many arguments".into()),
+        }
+        Ok(())
+    }
+}
+
+fn check_garg_x(min: f32, max: f32, lower_bound: f32) -> Result<(), String> {
+    if min <= lower_bound {
+        return Err(invalid(
+            &t!(
+                "min_garg_x_should_be_larger_than_lower_bound",
+                bound = lower_bound
+            ),
+            min,
+        ));
+    }
+    if max > game::MAX_GARG_X {
+        return Err(invalid(
+            &t!(
+                "max_garg_x_should_be_smaller_than_upper_bound",
+                bound = game::MAX_GARG_X
+            ),
+            max,
+        ));
+    }
+    Ok(())
 }

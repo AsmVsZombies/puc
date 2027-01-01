@@ -29,6 +29,26 @@ pub struct Walk {
 }
 
 impl Walk {
+    /// Visit each speed interval of a short walk with a normal and a chilled part. Speeds are
+    /// given as multiples of the minimum speed, followed by the two displacement tracks.
+    pub(crate) fn visit_speeds(
+        &self,
+        normal: i64,
+        chilled: i64,
+        mut visit: impl FnMut(f64, f64, &[i64], &[i64]),
+    ) {
+        for problem in &self.problems {
+            problem.visit_speeds(normal, chilled, &mut visit);
+        }
+    }
+
+    /// Ice already uses the pool duration during these updates of a land animation.
+    pub(crate) fn in_pool(&mut self, updates: std::ops::RangeInclusive<i64>) {
+        for problem in &mut self.problems {
+            problem.in_pool = updates.clone();
+        }
+    }
+
     /// Animated walk. `c0` is the phase multiplier of the first update: 2 for a zombie walking
     /// from its spawn, 0 after the animation restarts.
     pub fn animation(anims: &[&[Num]], speed: (Num, Num), rules: IceRules, c0: i64) -> Walk {

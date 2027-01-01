@@ -4,6 +4,9 @@ _version: 2
 garg_x_range_cancelled:
   en: "gargantuars with x ≤ 400 do not throw imps; calculation skipped."
   zh: "x坐标≤400的巨人不会投掷小鬼, 跳过计算."
+garg_no_rethrow:
+  en: "Ice interrupted the throw and no gargantuar can throw again in this range."
+  zh: "用冰打断了投掷，该范围内没有巨人能再投出小鬼。"
 garg_x_range_clipped:
   en: "gargantuars with x ≤ 400 do not throw imps; only x in (400, %{max}] is counted."
   zh: "x坐标≤400的巨人不会投掷小鬼, 只计算x在(400, %{max}]内的巨人."
@@ -29,8 +32,8 @@ need_cob_col:
 need_doom_row_doom_col:
   en: "Please provide doom row and doom col."
   zh: "请提供核所在行、核所在列"
-need_doom_row:
-  en: "Please provide doom row."
+need_doom_col:
+  en: "Please provide doom col."
   zh: "请提供核所在列"
 
 # ── parse_find_max_delay ───────────────────────────────────────────────
@@ -61,8 +64,8 @@ imp_x_should_be_in_range:
   en: "should satisfy %{min} ≤ imp x ≤ %{max}"
   zh: "应满足%{min}≤小鬼x坐标≤%{max}"
 garg_x_should_be_number:
-  en: "garg x should be number"
-  zh: "巨人x坐标应为数字"
+  en: "garg x must be a finite number"
+  zh: "巨人x坐标应为有限数值"
 
 # ── parse_ice_times / cob_time / delay_time ────────────────────────────
 ice_times_should_be_integer:
@@ -74,6 +77,9 @@ cob_time_should_be_integer:
 cob_time_should_be_non_negative:
   en: "cob time should ≥ 0"
   zh: "激活时机应≥0"
+cob_time_overflow:
+  en: "Delayed activation time is out of range."
+  zh: "延迟后的激活时机超出范围。"
 ice_times_dropped:
   en: "ice times %{dropped} are ignored (only ice time > 0 is modelled)."
   zh: "忽略用冰时机%{dropped}（只支持用冰时机 > 0）."
@@ -92,8 +98,8 @@ hit_col_should_be_number:
   en: "hit col should be number"
   zh: "炮落点列应为数字"
 hit_col_should_be_in_range:
-  en: "should satisfy 0 ≤ hit col < 10"
-  zh: "应满足0≤炮落点列<10"
+  en: "hit col must be between 0 and %{max}, inclusive"
+  zh: "应满足0≤炮落点列≤%{max}"
 hit_col_times_eighty_not_integer:
   en: "current hit col %{col} * 80 is not an integer; using col %{corrected} instead."
   zh: "当前落点列%{col}×80不是整数, 改用%{corrected}列计算."
@@ -150,11 +156,11 @@ need_max_garg_x:
   en: "Please provide max garg x."
   zh: "请提供巨人x坐标最大值"
 min_garg_x_should_be_number:
-  en: "min garg x should be number"
-  zh: "巨人x坐标最小值应为数字"
+  en: "min garg x must be a finite number"
+  zh: "巨人x坐标最小值应为有限数值"
 max_garg_x_should_be_number:
-  en: "max garg x should be number"
-  zh: "巨人x坐标最大值应为数字"
+  en: "max garg x must be a finite number"
+  zh: "巨人x坐标最大值应为有限数值"
 min_garg_x_should_be_smaller_than_max_garg_x:
   en: "should satisfy min garg x ≤ max garg x"
   zh: "应满足巨人x坐标最小值≤最大值"
@@ -212,12 +218,6 @@ coord_hdr_below_n:
 time_bad_row:
   en: "cob row out of range: 1~%{max}"
   zh: "炮所在行超出范围: 1~%{max}"
-time_need_roof_tail:
-  en: "roof scene needs --roof-tail (cob tail column)"
-  zh: "屋顶场合请用 --roof-tail 指定炮尾列"
-time_bad_roof_tail:
-  en: "roof tail column must be 1..=8"
-  zh: "炮尾列应为 1~8"
 time_bad_col:
   en: "invalid landing column"
   zh: "落点列无效"
@@ -270,9 +270,15 @@ extreme_need_walk:
 calc_bad_time:
   en: "time should be >= 0"
   zh: "时间应≥0"
+calc_impossible_zombie:
+  en: "%{zombie} cannot appear in the selected scene, wave or rows"
+  zh: "%{zombie} 无法在所选场景、波次或行中出现"
+calc_hypothetical_zombie:
+  en: "%{zombie} requires custom coordinates in coord --x"
+  zh: "%{zombie} 仅支持在 coord 中用 --x 指定坐标"
 calc_bad_ice:
   en: "bad ice ticks: %{ice} (comma-separated integers >= 0, increasing)"
   zh: "用冰时机无效：%{ice}（逗号分隔、≥0、递增的整数）"
 calc_unknown_zombies:
-  en: "unknown zombie key(s): %{keys}; valid keys: %{valid}"
-  zh: "未知僵尸键：%{keys}；有效键：%{valid}"
+  en: "unknown zombie key(s): %{keys}. Known keys: %{valid}"
+  zh: "未知僵尸键：%{keys}。全部已知键：%{valid}"

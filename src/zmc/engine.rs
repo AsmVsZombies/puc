@@ -16,6 +16,7 @@
 
 use super::common::*;
 use rayon::prelude::*;
+use std::ops::RangeInclusive;
 
 /// How the walker reacts to ice.
 #[derive(Clone, Copy, Debug)]
@@ -54,29 +55,29 @@ fn push(runs: &mut Vec<Run>, w: i64, len: i64) {
 /// `ice`: sorted, deduped ticks relative to the walk (update 1 is its first move), at most
 /// `t_end`. Ticks <= 0 already happened: their slowdown carries over (their freeze is over).
 /// An ice at `I` acts in update `I`'s plant phase (AvZ effect tick).
-fn build(rules: IceRules, ice: &[i64], t_end: i64, pick: Pick) -> Node {
+fn build(walk: &Problem, ice: &[i64], t_end: i64, pick: Pick) -> Node {
     let mut root = Node {
         runs: vec![],
         children: vec![],
     };
-    if rules.chill_immune {
+    if walk.rules.chill_immune {
         push(&mut root.runs, 2, t_end);
         return root;
     }
-    let past = ice.iter().copied().filter(|&i| i <= 0).last();
-    let fut: Vec<i64> = ice.iter().copied().filter(|&i| i >= 1).collect();
+    let (past, fut) = ice.split_at(ice.partition_point(|&i| i <= 0));
+    let past = past.last().copied();
     let first = fut.first().map_or(t_end, |&i| i - 1);
     let slow_end = past.map_or(0, |i| i + 1998);
     push(&mut root.runs, 1, min(slow_end, first));
     push(&mut root.runs, 2, first - max(slow_end, 0));
     if !fut.is_empty() {
-        root.children = segment(rules, &fut, past, 0, t_end, pick);
+        root.children = segment(walk, fut, past, 0, t_end, pick);
     }
     root
 }
 
 fn segment(
-    rules: IceRules,
+    walk: &Problem,
     ice: &[i64],
     past: Option<i64>,
     j: usize,
@@ -92,9 +93,9 @@ fn segment(
     let prev = if j > 0 { Some(ice[j - 1]) } else { past };
     // The slowdown lasts until update I + 1998, so an ice 2000+ ticks later is a primary freeze.
     let primary = prev.is_none_or(|p| i0 - p >= 2000);
-    let (lo, hi) = if rules.freeze_immune {
+    let (lo, hi) = if walk.rules.freeze_immune {
         (1, 1)
-    } else if rules.water {
+    } else if walk.rules.water || walk.in_pool.contains(&i0) {
         (300, 300)
     } else if primary {
         (400, 600)
@@ -117,7 +118,7 @@ fn segment(
             continue;
         }
         let children = if j + 1 < ice.len() {
-            segment(rules, ice, past, j + 1, t_end, pick)
+            segment(walk, ice, past, j + 1, t_end, pick)
         } else {
             vec![]
         };
@@ -427,6 +428,8 @@ pub struct Problem {
     k_min: (i64, i64),
     k_max: (i64, i64),
     rules: IceRules,
+    /// Part of a land animation spent entering or leaving the pool.
+    pub(super) in_pool: RangeInclusive<i64>,
     c0: i64,
 }
 
@@ -455,6 +458,7 @@ impl Problem {
             k_max: k(speed.1),
             shape: Shape::Anim(a),
             rules,
+            in_pool: 0..=0,
             c0,
         }
     }
@@ -465,13 +469,55 @@ impl Problem {
             k_min: (*speed.0.numer(), *speed.0.denom()),
             k_max: (*speed.1.numer(), *speed.1.denom()),
             rules,
+            in_pool: 0..=0,
             c0: 0,
+        }
+    }
+
+    /// The pool approach is short. Keep each speed interval separate here, because a dolphin
+    /// retains the speed with which it first crossed the jump threshold. Within one interval
+    /// both endpoints read the same frames. Frozen updates have already been taken out.
+    pub(super) fn visit_speeds(
+        &self,
+        normal: i64,
+        chilled: i64,
+        mut visit: impl FnMut(f64, f64, &[i64], &[i64]),
+    ) {
+        let n = self.c0 + 2 * normal + chilled;
+        let m = self.shape.frames();
+        let mut a = farey_pred(self.k_min.0, self.k_min.1, n);
+        let mut b = farey_succ(a.0, a.1, n);
+        let mut l = self.k_min;
+        let ratio = |k: (i64, i64)| (k.0 * self.k_min.1) as f64 / (k.1 * self.k_min.0) as f64;
+        let mut tr = Track::new(0, (normal + chilled) as usize);
+        loop {
+            let r = if lt(b, self.k_max) { b } else { self.k_max };
+            let (p, q) = l;
+            let ctx = Ctx {
+                m,
+                p,
+                q,
+                sl: &self.shape.steps(p, q),
+                sr: &self.shape.steps(r.0, r.1),
+            };
+            let mut state = start(m, self.c0, p, q);
+            tr.lo[1..].fill(i64::MAX);
+            tr.hi[1..].fill(i64::MIN);
+            walk::<true>(&ctx, &mut state, Run { w: 2, len: normal }, &mut tr);
+            walk::<true>(&ctx, &mut state, Run { w: 1, len: chilled }, &mut tr);
+            visit(ratio(l), ratio(r), &tr.lo, &tr.hi);
+            if r == self.k_max {
+                break;
+            }
+            l = r;
+            let k = (n + a.1) / b.1;
+            (a, b) = (b, (k * b.0 - a.0, k * b.1 - a.1));
         }
     }
 
     /// Walked-distance extremes after `t_end` updates (single tick) or per tick `from..=t_end`.
     fn solve<const REC: bool>(&self, ice: &[i64], from: i64, t_end: i64) -> (Track, (i64, i64)) {
-        let tree = build(self.rules, ice, t_end, Pick::Extremes);
+        let tree = build(self, ice, t_end, Pick::Extremes);
         let m = self.shape.frames();
         let (from, size) = if REC {
             (from as usize, t_end as usize)
@@ -578,7 +624,9 @@ impl Problem {
 
 // Chunk boundaries in u-units: (from, to, is_first). Inner boundaries are dyadic so the
 // predecessor search stays in i64.
-fn chunks(lu: (i64, i64), ru: (i64, i64), order: i64) -> Vec<((i64, i64), (i64, i64), bool)> {
+type Chunk = ((i64, i64), (i64, i64), bool);
+
+fn chunks(lu: (i64, i64), ru: (i64, i64), order: i64) -> Vec<Chunk> {
     const D: i64 = 1 << 24;
     let want = if order < 64 { 1 } else { min(1024, order / 16) };
     let base = ((lu.0 as i128 * D as i128) / lu.1 as i128) as i64;
@@ -612,7 +660,7 @@ pub fn extremes_range(p: &Problem, ice: &[i64], from: i64, t_end: i64) -> Track 
 /// the slowest (k_min, longest freezes).
 pub fn path(p: &Problem, ice: &[i64], t_end: i64, fast: bool) -> Vec<i64> {
     let tree = build(
-        p.rules,
+        p,
         ice,
         t_end,
         if fast { Pick::Shortest } else { Pick::Longest },

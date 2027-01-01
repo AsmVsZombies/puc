@@ -1,9 +1,7 @@
-//! Multi-phase walkers as two virtual realizations per tick: the fastest (left spawn, top speed,
-//! shortest freezes) and the slowest (right spawn, bottom speed, longest freezes). Random-speed
-//! animated walks come from the zmc model (that side's extreme over every speed); the other
-//! phases are deterministic and replayed in f32 like the game. Between phases only these two
-//! extremes are carried: deterministic phases keep the order of realizations, and a speed drawn
-//! anew is independent of the previous phase.
+//! Multi-phase motion. The walkers with distinct damage boxes use separate cohorts.
+//! Pool zombies and single-state walkers follow their two displacement extremes.
+
+pub(super) mod cohort;
 
 use crate::zmc::{self, IceRules, Num, Walk, ZombieType, UNIT};
 
@@ -13,19 +11,8 @@ pub enum Side {
     Slow,
 }
 
-/// One side's x and phase after each update `0..len` (the side leaves the board after the last).
-#[derive(Default, Debug)]
-pub struct Path {
-    pub x: Vec<f64>,
-    pub phase: Vec<u8>,
-}
-
-/// Spawn x range and, for probing single realizations, one speed for every draw.
-#[derive(Clone, Copy)]
-pub struct Pop {
-    pub spawn: (i64, i64),
-    pub lock: Option<f32>,
-}
+/// One side's position after each update. The side leaves the board after the last.
+pub type Path = Vec<f64>;
 
 #[derive(Clone, Copy)]
 struct Rules {
@@ -68,7 +55,7 @@ impl Rules {
 
 /// Last x (integer, truncated) at which a zombie is still on the board: at or below it the
 /// zombie reaches the house (Zombie::CheckForBoardEdge).
-pub fn edge_x(t: ZombieType) -> i32 {
+pub const fn edge_x(t: ZombieType) -> i32 {
     use ZombieType::*;
     match t {
         Gargantuar | GigaGargantuar | PoleVaulting => -150,
@@ -104,7 +91,7 @@ struct Upd {
 }
 
 impl<'a> Sim<'a> {
-    fn new(side: Side, ice: &'a [i32], x: f64, phase: u8, t_end: i32) -> Sim<'a> {
+    fn new(side: Side, ice: &'a [i32], x: f64, t_end: i32) -> Sim<'a> {
         Sim {
             side,
             ice,
@@ -115,11 +102,19 @@ impl<'a> Sim<'a> {
             x,
             t_end: t_end.min(MAX_TICKS),
             applied: vec![],
-            out: Path {
-                x: vec![x],
-                phase: vec![phase],
-            },
+            out: vec![x],
         }
+    }
+
+    /// Start an unfrozen phase with the chill left by the most recent ice.
+    fn resume(side: Side, ice: &'a [i32], x: f64, first: usize, end: usize) -> Self {
+        let mut sim = Self::new(side, ice, x, end as i32);
+        sim.u = first as i32 - 1;
+        sim.next = ice.partition_point(|&i| i <= sim.u);
+        if sim.next > 0 {
+            sim.slow = (ice[sim.next - 1] + 1999 - sim.u).max(0);
+        }
+        sim
     }
 
     fn running(&self) -> bool {
@@ -168,11 +163,6 @@ impl<'a> Sim<'a> {
         v
     }
 
-    fn push(&mut self, phase: u8) {
-        self.out.x.push(self.x);
-        self.out.phase.push(phase);
-    }
-
     fn int_x(&self) -> i32 {
         self.x as f32 as i32
     }
@@ -194,7 +184,6 @@ struct ZmcLeg {
     rel: Vec<i64>,
     u0: i32,
     x0: f64,
-    dir: f64,
     d: Vec<i64>,
     fast: bool,
 }
@@ -202,7 +191,7 @@ struct ZmcLeg {
 impl ZmcLeg {
     /// The leg is computed up to the walk past `stop` (one realization, plus a margin) or the
     /// sim's last update, since the all-ticks cost grows steeply with the length.
-    fn new(walk: Walk, s: &Sim, u0: i32, dir: f64, stop: f64) -> ZmcLeg {
+    fn new(walk: Walk, s: &Sim, u0: i32, stop: f64) -> ZmcLeg {
         let ice = s.leg_ice(u0);
         let rel: Vec<i64> = ice.iter().map(|&i| i64::from(i - u0 + 1)).collect();
         let fast = s.side == Side::Fast;
@@ -224,7 +213,6 @@ impl ZmcLeg {
             rel,
             u0,
             x0: s.x,
-            dir,
             d: vec![],
             fast,
         };
@@ -244,47 +232,17 @@ impl ZmcLeg {
             let len = (self.d.len() as i64 * 5 / 4).max(i as i64 + 64);
             self.extend(len);
         }
-        self.x0 + self.dir * self.d[i] as f64 / UNIT as f64
+        self.x0 - self.d[i] as f64 / UNIT as f64
     }
 }
 
-fn speed(pop: &Pop, range: (Num, Num)) -> (Num, Num) {
-    match pop.lock {
-        Some(v) => {
-            let n = decimal(v);
-            (n, n)
-        }
-        None => range,
-    }
-}
-
-// The f32 speed as the shortest decimal that round-trips (how data.csv writes speeds).
-fn decimal(v: f32) -> Num {
-    let s = format!("{v}");
-    let (a, b) = s.split_once('.').unwrap_or((&s, ""));
-    let den = 10i64.pow(b.len() as u32);
-    Num::new(
-        a.parse::<i64>().unwrap() * den + b.parse::<i64>().unwrap_or(0),
-        den,
-    )
-}
-
-fn side_speed(pop: &Pop, range: (Num, Num), side: Side) -> f32 {
-    let (a, b) = speed(pop, range);
+fn side_speed((a, b): (Num, Num), side: Side) -> f32 {
     let v = if side == Side::Fast { b } else { a };
     *v.numer() as f32 / *v.denom() as f32
 }
 
 fn anim_walk(anims: &[&[Num]], speed: (Num, Num), r: Rules, c0: i64) -> Walk {
     Walk::animation(anims, speed, r.zmc(), c0)
-}
-
-fn spawn_x(pop: &Pop, side: Side) -> f64 {
-    (if side == Side::Fast {
-        pop.spawn.0
-    } else {
-        pop.spawn.1
-    }) as f64
 }
 
 fn land_anims(t: ZombieType) -> Vec<&'static [Num]> {
@@ -295,250 +253,142 @@ fn land_anims(t: ZombieType) -> Vec<&'static [Num]> {
     }
 }
 
-// Snorkel phases.
-pub const SN_WALK: u8 = 1;
-pub const SN_JUMP: u8 = 2;
-pub const SN_SWIM: u8 = 3;
-pub const SN_ASHORE: u8 = 4;
+/// First update back on land, given the first action that changes pool depth.
+/// Only moving updates count. Each ice in the water restarts the same 300-tick freeze.
+fn dry_at(start: i32, depth: i32, ice: &[i32]) -> i32 {
+    let mut end = start + depth;
+    let mut thaw = start;
+    for &tick in &ice[ice.partition_point(|&i| i < start)..] {
+        if tick >= end {
+            break;
+        }
+        let next = tick + 299;
+        end += next - thaw.max(tick);
+        thaw = next;
+    }
+    end
+}
 
-/// Snorkel: walk, jump into the pool at 700 < int x <= 720 (119 ticks of 0.2 px, cannot be
-/// frozen, slowdown has no effect), swim at 0.2 (water: freeze 300, slowed ×0.4), surface at
-/// int x <= 25 (x − 15) and walk again from animation phase 0 at a new speed.
-pub fn snorkel(side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
-    let t = ZombieType::Snorkel;
-    let d = zmc::zombie_data(t);
-    let anims = land_anims(t);
-    let sp = speed(pop, d.speed);
-    let mut s = Sim::new(side, ice, spawn_x(pop, side), SN_WALK, t_end);
-    let mut phase = SN_WALK;
-    let mut leg = ZmcLeg::new(anim_walk(&anims, sp, LAND, 2), &s, 1, -1.0, 720.0);
-    let mut jump = 0;
-    let edge = edge_x(t);
-    while s.running() {
-        let r = match phase {
-            SN_WALK | SN_ASHORE => LAND,
-            SN_JUMP => UNFREEZABLE,
+/// Both pool walkers keep walking during the change in depth. Freeze duration, however,
+/// depends on pool membership from the start of entry to the end of exit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pool {
+    Land,
+    Entering(i32),
+    Swim,
+    Leaving(i32),
+    Ashore,
+}
+
+impl Pool {
+    fn rules(self) -> Rules {
+        match self {
+            Self::Land | Self::Ashore => LAND,
             _ => WATER,
-        };
-        let up = s.begin(r);
-        if up.moving {
-            match phase {
-                SN_WALK if s.int_x() > 700 && s.int_x() <= 720 => phase = SN_JUMP,
-                SN_JUMP if jump == 119 => phase = SN_SWIM,
-                SN_SWIM if s.int_x() <= 25 => {
-                    phase = SN_ASHORE;
-                    s.x = (s.x as f32 - 15.0) as f64;
-                    let w = anim_walk(&anims, sp, LAND, 0);
-                    leg = ZmcLeg::new(w, &s, s.u, -1.0, edge as f64);
-                }
-                _ => {}
-            }
         }
-        match phase {
-            SN_WALK | SN_ASHORE => s.x = leg.x(s.u),
-            SN_JUMP => {
-                if up.moving {
-                    s.constant(0.2, false, false);
-                    jump += 1;
-                }
-            }
-            _ => {
-                if up.moving {
-                    s.constant(0.2, true, up.slowed);
-                }
-            }
-        }
-        if s.int_x() <= edge {
-            break;
-        }
-        s.push(phase);
     }
-    s.out
+
+    fn advance(self, s: &mut Sim) -> Self {
+        let (x, u, ice) = (s.int_x(), s.u, s.ice);
+        match self {
+            Self::Land if (-5..680).contains(&x) => {
+                // CheckForPool runs after movement. An icy pool refreshes the chill and
+                // keeps the zombie on land for the remaining duration of the pool ice.
+                if let Some(&last) = ice[..s.next].last().filter(|&&i| u - i < 300) {
+                    s.freeze = last + 300 - u;
+                    s.slow = 2000;
+                    s.applied.push(u + 1);
+                    Self::Land
+                } else {
+                    Self::Entering(dry_at(u + 1, 40, ice) - 1)
+                }
+            }
+            Self::Entering(end) if u == end => Self::Swim,
+            Self::Swim if x <= -6 => Self::Leaving(dry_at(u + 1, 40, ice) - 1),
+            Self::Leaving(end) if u == end => Self::Ashore,
+            _ => self,
+        }
+    }
 }
 
-// Dolphin phases.
-pub const DO_WALK: u8 = 1;
-pub const DO_JUMP: u8 = 2;
-pub const DO_RIDE: u8 = 3;
-pub const DO_ASHORE: u8 = 4;
-
-/// Dolphin rider: walk, jump into the pool at 700 < int x <= 720 (stands 282 ticks, cannot be
-/// frozen), then x − 70 and ride at its walking speed (water: freeze 300, slowed ×0.4); at x <= 10
-/// walk again from animation phase 0 at a new speed.
-pub fn dolphin(side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
-    let t = ZombieType::DolphinRider;
-    let d = zmc::zombie_data(t);
-    let anims = land_anims(t);
-    let sp = speed(pop, d.speed);
-    let ride = side_speed(pop, d.speed, side);
-    let mut s = Sim::new(side, ice, spawn_x(pop, side), DO_WALK, t_end);
-    let mut phase = DO_WALK;
-    let mut leg = ZmcLeg::new(anim_walk(&anims, sp, LAND, 2), &s, 1, -1.0, 720.0);
-    let mut jump = 0;
-    let edge = edge_x(t);
-    while s.running() {
-        let r = match phase {
-            DO_WALK | DO_ASHORE => LAND,
-            DO_JUMP => UNFREEZABLE,
-            _ => WATER,
-        };
-        let up = s.begin(r);
-        if up.moving {
-            match phase {
-                DO_WALK if s.int_x() > 700 && s.int_x() <= 720 => phase = DO_JUMP,
-                DO_JUMP if jump == 282 => {
-                    phase = DO_RIDE;
-                    s.x = (s.x as f32 - 70.0) as f64;
-                }
-                DO_RIDE if s.x as f32 <= 10.0 => {
-                    phase = DO_ASHORE;
-                    let w = anim_walk(&anims, sp, LAND, 0);
-                    leg = ZmcLeg::new(w, &s, s.u, -1.0, edge as f64);
-                }
-                _ => {}
-            }
-        }
-        match phase {
-            DO_WALK | DO_ASHORE => s.x = leg.x(s.u),
-            DO_JUMP => {
-                if up.moving {
-                    jump += 1;
-                }
-            }
-            _ => {
-                if up.moving {
-                    s.constant(ride, true, up.slowed);
-                }
-            }
-        }
-        if s.int_x() <= edge {
-            break;
-        }
-        s.push(phase);
-    }
-    s.out
-}
-
-// Digger phases.
-pub const DI_DIG: u8 = 1;
-pub const DI_DRILL: u8 = 2;
-pub const DI_DIZZY: u8 = 3;
-pub const DI_WALK: u8 = 4;
-
-/// Digger: digs at constant speed (ignores ice) until x < 10, drills up for 130 ticks (ignores
-/// ice), is dizzy for two animation loops (350 ticks; frozen ticks pause it, slowed ones count
-/// half), then walks right at speed 0.12 until x > 850.
-pub fn digger(side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
-    let d = zmc::zombie_data(ZombieType::Digger);
-    let dig = side_speed(pop, d.speed, side);
-    let walk_anim = d.alt_anim.as_ref().expect("digger walk track");
-    let mut s = Sim::new(side, ice, spawn_x(pop, side), DI_DIG, t_end);
-    let mut phase = DI_DIG;
-    let mut leg: Option<ZmcLeg> = None;
-    let mut timer = 0;
-    let mut dizzy = 0.0f64;
-    while s.running() {
-        let r = match phase {
-            DI_DIG | DI_DRILL => IMMUNE,
-            _ => LAND,
-        };
-        let up = s.begin(r);
-        if phase == DI_DRILL && up.timer {
-            timer -= 1;
-        }
-        if up.moving {
-            match phase {
-                DI_DIG if (s.x as f32) < 10.0 => {
-                    phase = DI_DRILL;
-                    timer = 130;
-                }
-                DI_DRILL if timer == 0 => phase = DI_DIZZY,
-                DI_DIZZY if dizzy >= 350.0 => {
-                    phase = DI_WALK;
-                    let speed = (Num::new(12, 100), Num::new(12, 100));
-                    let w = anim_walk(&[walk_anim], speed, LAND, 0);
-                    leg = Some(ZmcLeg::new(w, &s, s.u, 1.0, 850.0));
-                }
-                _ => {}
-            }
-        }
-        match phase {
-            DI_DIG => s.constant(dig, false, false),
-            DI_DIZZY => {
-                if up.moving {
-                    dizzy += if up.slowed { 0.5 } else { 1.0 };
-                }
-            }
-            DI_WALK => s.x = leg.as_mut().unwrap().x(s.u),
-            _ => {}
-        }
-        if phase == DI_WALK && s.x as f32 > 850.0 {
-            break;
-        }
-        s.push(phase);
-    }
-    s.out
-}
-
-// Pool-lane walker phases.
-pub const DU_WALK: u8 = 1;
-pub const DU_SWIM: u8 = 2;
-pub const DU_ASHORE: u8 = 3;
-
-/// Common zombie (or flag zombie) in a pool lane: walks; once int x < 680 it is in the water
-/// (freeze 300) and walks on for 40 ticks, then swims from animation phase 0 at a new speed; at
-/// int x <= -6 it leaves the water and walks from phase 0 at a new speed.
-pub fn duck(t: ZombieType, side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
-    let d = zmc::zombie_data(t);
-    let anims = land_anims(t);
-    let swim = d.alt_anim.as_ref().expect("swim track");
-    let sp = speed(pop, d.speed);
-    let mut s = Sim::new(side, ice, spawn_x(pop, side), DU_WALK, t_end);
-    let mut phase = DU_WALK;
-    // The walk goes on for 40 ticks after entering the water at 680.
-    let mut leg = ZmcLeg::new(anim_walk(&anims, sp, LAND, 2), &s, 1, -1.0, 665.0);
-    let mut in_water: Option<i32> = None;
-    let edge = edge_x(t);
-    while s.running() {
-        let r = if in_water.is_some() && phase != DU_ASHORE {
-            WATER
+impl ZmcLeg {
+    fn pool(sp: (Num, Num), s: &Sim, pool: Pool) -> Self {
+        let t = ZombieType::Regular;
+        let swim = pool == Pool::Swim;
+        let anims = if swim {
+            vec![zmc::zombie_data(t).alt_anim.as_deref().expect("swim track")]
         } else {
-            LAND
+            land_anims(t)
         };
-        let prev = s.int_x();
-        let up = s.begin(r);
-        if up.moving && phase == DU_WALK && in_water.is_some_and(|u| s.u - u == 40) {
-            phase = DU_SWIM;
-            let w = anim_walk(&[swim], sp, WATER, 0);
-            leg = ZmcLeg::new(w, &s, s.u, -1.0, -6.0);
-        }
-        s.x = leg.x(s.u);
+        let mut w = anim_walk(
+            &anims,
+            sp,
+            if swim { WATER } else { LAND },
+            if pool == Pool::Land { 2 } else { 0 },
+        );
+        let stop = match pool {
+            Pool::Land => 665.0,
+            Pool::Swim => -6.0,
+            Pool::Leaving(end) => {
+                w.in_pool(1..=i64::from(end - s.u));
+                edge_x(t) as f64
+            }
+            _ => unreachable!(),
+        };
+        Self::new(w, s, if swim { s.u } else { s.u + 1 }, stop)
+    }
+}
+
+/// A common zombie in a pool lane. The swim animation starts on the last update
+/// of entry. The walk restarts *after* movement on the first update of exit.
+pub fn duck(side: Side, x0: i64, ice: &[i32], t_end: i32, top_speed_only: bool) -> Path {
+    let t = ZombieType::Regular;
+    let d = zmc::zombie_data(t);
+    let sp = if top_speed_only {
+        (d.speed.1, d.speed.1)
+    } else {
+        d.speed
+    };
+    let mut s = Sim::new(side, ice, x0 as f64, t_end);
+    let mut pool = Pool::Land;
+    let mut leg = ZmcLeg::pool(sp, &s, pool);
+    let edge = edge_x(t);
+    while s.running() {
+        let up = s.begin(pool.rules());
         if up.moving {
-            match phase {
-                DU_WALK if in_water.is_none() && prev < 680 => in_water = Some(s.u),
-                DU_SWIM if prev <= -6 => {
-                    phase = DU_ASHORE;
-                    let w = anim_walk(&anims, sp, LAND, 0);
-                    leg = ZmcLeg::new(w, &s, s.u + 1, -1.0, edge as f64);
+            let next = pool.advance(&mut s);
+            if next == Pool::Swim && pool != Pool::Swim {
+                leg = ZmcLeg::pool(sp, &s, next);
+            }
+            s.x = leg.x(s.u);
+            if pool != next {
+                match next {
+                    Pool::Entering(end) if ice.get(s.next).is_some_and(|&i| i <= end) => {
+                        // The original forecast assumed a land freeze for the whole walk.
+                        leg.walk.in_pool(i64::from(s.u + 1)..=i64::from(end));
+                        leg.extend(i64::from(end.min(s.t_end)));
+                    }
+                    Pool::Leaving(_) => leg = ZmcLeg::pool(sp, &s, next),
+                    _ => {}
                 }
-                _ => {}
+                pool = next;
             }
         }
         if s.int_x() <= edge {
             break;
         }
-        s.push(phase);
+        s.out.push(s.x);
     }
     s.out
 }
 
 /// Constant-speed walker (balloon, pogo, catapult): the game's f32 `x -= dx` (× 0.4 slowed).
 /// The extremes are the speed and spawn endpoints, since f32 rounding is monotone.
-pub fn constant(t: ZombieType, side: Side, pop: &Pop, ice: &[i32], t_end: i32) -> Path {
+pub fn constant(t: ZombieType, side: Side, x0: i64, ice: &[i32], t_end: i32) -> Path {
     let d = zmc::zombie_data(t);
-    let dx = side_speed(pop, d.speed, side);
+    let dx = side_speed(d.speed, side);
     let rules = if d.freeze_immune { UNFREEZABLE } else { LAND };
-    let mut s = Sim::new(side, ice, spawn_x(pop, side), 1, t_end);
+    let mut s = Sim::new(side, ice, x0 as f64, t_end);
     let edge = edge_x(t);
     while s.running() {
         let up = s.begin(rules);
@@ -548,14 +398,14 @@ pub fn constant(t: ZombieType, side: Side, pop: &Pop, ice: &[i32], t_end: i32) -
         if s.int_x() <= edge {
             break;
         }
-        s.push(1);
+        s.out.push(s.x);
     }
     s.out
 }
 
 /// Zomboni: speed 0.25 down to 0.05 with x (fixed below x = 400); ignores ice.
-pub fn zomboni(side: Side, pop: &Pop, t_end: i32) -> Path {
-    let mut s = Sim::new(side, &[], spawn_x(pop, side), 1, t_end);
+pub fn zomboni(side: Side, x0: i64, t_end: i32) -> Path {
+    let mut s = Sim::new(side, &[], x0 as f64, t_end);
     let mut dx = 0.0f32;
     let edge = edge_x(ZombieType::Zomboni);
     while s.running() {
@@ -577,7 +427,7 @@ pub fn zomboni(side: Side, pop: &Pop, t_end: i32) -> Path {
         if s.int_x() <= edge {
             break;
         }
-        s.push(1);
+        s.out.push(s.x);
     }
     s.out
 }
@@ -597,25 +447,32 @@ pub struct DcStep {
 /// bounds. `pool`: the lane has water (int x < 680 enters, int x <= -6 leaves).
 pub fn dc(
     side: Side,
-    pop: &Pop,
+    x0: i64,
     ice: &[i32],
     land: DcStep,
     swim: Option<DcStep>,
     t_end: i32,
 ) -> Path {
-    let x0 = spawn_x(pop, side);
-    let mut s = Sim::new(side, ice, x0, 1, t_end);
+    let x0 = x0 as f64;
+    let mut s = Sim::new(side, ice, x0, t_end);
     let (mut mean, mut var, mut lo, mut hi) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    let mut water = false;
+    let mut pool = Pool::Land;
     while s.running() {
-        let prev = s.int_x();
-        if swim.is_some() {
-            water = if water { prev > -6 } else { prev < 680 };
-        }
-        let up = s.begin(if water { WATER } else { LAND });
+        let up = s.begin(pool.rules());
         if up.moving {
             let w = if up.slowed { 0.5 } else { 1.0 };
-            let p = if water { swim.unwrap() } else { land };
+            let p = if let Some(swim) = swim {
+                let next = pool.advance(&mut s);
+                let swimming = pool == Pool::Swim || next == Pool::Swim;
+                pool = next;
+                if swimming {
+                    swim
+                } else {
+                    land
+                }
+            } else {
+                land
+            };
             mean += p.mean * w;
             var += p.sd * p.sd * w * w;
             lo += p.min * w;
@@ -629,14 +486,14 @@ pub fn dc(
         if s.int_x() <= -100 {
             break;
         }
-        s.push(u8::from(water) + 1);
+        s.out.push(s.x);
     }
     s.out
 }
 
 /// Update at which `n` unfrozen updates have passed on one side's land freezes.
 pub fn unfrozen_tick(side: Side, ice: &[i32], n: i32) -> i32 {
-    let mut s = Sim::new(side, ice, 0.0, 1, MAX_TICKS);
+    let mut s = Sim::new(side, ice, 0.0, MAX_TICKS);
     let mut count = 0;
     while s.running() {
         if s.begin(LAND).timer {
@@ -647,12 +504,4 @@ pub fn unfrozen_tick(side: Side, ice: &[i32], n: i32) -> i32 {
         }
     }
     s.u
-}
-
-#[cfg(test)]
-pub(crate) fn lock(v: f32, x0: i64) -> Pop {
-    Pop {
-        spawn: (x0, x0),
-        lock: Some(v),
-    }
 }

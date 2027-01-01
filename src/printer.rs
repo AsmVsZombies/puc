@@ -1,24 +1,7 @@
 use crate::game;
-use game::RelRow;
 
 pub fn print_warning(msg: &str) {
     errln!("warning: {}", msg);
-}
-
-pub fn print_error(error: &str) {
-    errln!("error: {}", error);
-}
-
-pub fn print_error_with_input(error: &str, input: &str) {
-    errln!("error: {} (got: {})", error, input);
-}
-
-pub fn print_too_many_arguments_error() {
-    errln!("error: too many arguments");
-}
-
-pub fn print_bad_format_error() {
-    errln!("error: bad input format");
 }
 
 fn floor_3(v: f32) -> f32 {
@@ -27,7 +10,7 @@ fn floor_3(v: f32) -> f32 {
 
 fn format_ice_cob(times: &game::IceAndCobTimes, min_max_garg_x: (f32, f32)) -> String {
     let ice = times
-        .all_ice_times()
+        .ice_times
         .iter()
         .map(|t| t.to_string())
         .collect::<Vec<_>>()
@@ -63,18 +46,11 @@ fn format_rows(rows: &[i32]) -> String {
         .join(",")
 }
 
-fn format_cobs(cob_and_garg_rows: &[(game::Cob, Vec<i32>)]) -> String {
-    let hit_rows: Vec<String> = cob_and_garg_rows
-        .iter()
-        .map(|(cob, _)| cob.row().to_string())
-        .collect();
-    let cob = &cob_and_garg_rows[0].0;
-    let col_part = format!("col={}", cob.col());
-    let cob_col_part = match cob {
-        game::Cob::Roof { cob_col, .. } => format!(" cob_col={}", cob_col),
-        _ => String::new(),
-    };
-    format!("row={} {}{}", hit_rows.join(","), col_part, cob_col_part)
+fn garg_x_part(x: Option<(f32, f32)>) -> String {
+    match x {
+        Some((lo, hi)) => format!(" garg_x=[{lo},{hi}]"),
+        None => String::new(),
+    }
 }
 
 fn format_eat_and_intercept(eat: &game::Eat, intercept: &game::Intercept) -> String {
@@ -86,13 +62,9 @@ fn format_eat_and_intercept(eat: &game::Eat, intercept: &game::Intercept) -> Str
         None => String::new(),
         Some(ticks) => format!(" unsafe={}", ticks),
     };
-    let eat_str = match eat {
-        game::Eat::Empty => "none".to_string(),
-        game::Eat::Some { eat, iceable: _ } => eat.to_string(),
-    };
-    let iceable_str = match eat {
-        game::Eat::Empty => "none".to_string(),
-        game::Eat::Some { eat: _, iceable } => iceable.to_string(),
+    let (eat_str, iceable_str) = match eat {
+        game::Eat::Empty => ("none".to_string(), "none".to_string()),
+        game::Eat::Some { eat, iceable } => (eat.to_string(), iceable.to_string()),
     };
     format!(
         "intercept={}{} eat={} iceable={}",
@@ -100,24 +72,36 @@ fn format_eat_and_intercept(eat: &game::Eat, intercept: &game::Intercept) -> Str
     )
 }
 
+/// A result with the tail kept separate for grouping adjacent columns.
+pub struct CobLine {
+    label: String,
+    tail: Option<i32>,
+    result: String,
+}
+
 pub fn format_delay_result(
-    cob_and_garg_rows: &[(game::Cob, Vec<i32>)],
+    shots: &[(game::Cob, Vec<i32>)],
     garg_rows: &[i32],
     eat: &game::Eat,
     intercept: &game::Intercept,
-    modified_min_max_garg_x: Option<(f32, f32)>,
-) -> String {
-    let garg_x_part = match modified_min_max_garg_x {
-        Some((lo, hi)) => format!(" garg_x=[{},{}]", lo, hi),
-        None => String::new(),
-    };
-    format!(
-        "delay {} garg_rows=[{}]{} {}",
-        format_cobs(cob_and_garg_rows),
-        format_rows(garg_rows),
-        garg_x_part,
-        format_eat_and_intercept(eat, intercept),
-    )
+    x: Option<(f32, f32)>,
+) -> CobLine {
+    let rows = shots
+        .iter()
+        .map(|(cob, _)| cob.row.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let cob = &shots[0].0;
+    CobLine {
+        label: format!("delay row={rows} col={}", game::pixel_to_col(cob.pixel)),
+        tail: cob.cob_col,
+        result: format!(
+            "garg_rows=[{}]{} {}",
+            format_rows(garg_rows),
+            garg_x_part(x),
+            format_eat_and_intercept(eat, intercept)
+        ),
+    }
 }
 
 pub fn print_doom_result(
@@ -128,107 +112,63 @@ pub fn print_doom_result(
     intercept: &game::Intercept,
     modified_min_max_garg_x: Option<(f32, f32)>,
 ) {
-    let garg_x_part = match modified_min_max_garg_x {
-        Some((lo, hi)) => format!(" garg_x=[{},{}]", lo, hi),
-        None => String::new(),
-    };
     outln!(
         "doom row={} col={} garg_rows=[{}]{} {}",
         doom_row,
         doom_col,
         format_rows(garg_rows),
-        garg_x_part,
+        garg_x_part(modified_min_max_garg_x),
         format_eat_and_intercept(eat, intercept),
     );
 }
 
 pub fn format_max_result(
     hit_row: i32,
-    col_range: (f32, f32),
+    pixels: (i32, i32),
     cob_col: Option<i32>,
     garg_rows: &[i32],
-    best_cols: &[f32],
-    eat: &game::Eat,
-    intercept: &game::Intercept,
-    modified_min_max_garg_x: Option<(f32, f32)>,
-) -> String {
-    let garg_x_part = match modified_min_max_garg_x {
-        Some((lo, hi)) => format!(" garg_x=[{},{}]", lo, hi),
-        None => String::new(),
-    };
-    let cob_col_part = match cob_col {
-        Some(c) => format!(" cob_col={}", c),
-        None => String::new(),
-    };
-    let best = best_cols
-        .iter()
-        .map(|c| c.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(
-        "max row={} col_range={}~{}{} garg_rows=[{}]{} best_cols=[{}] {}",
-        hit_row,
-        col_range.0,
-        col_range.1,
-        cob_col_part,
-        format_rows(garg_rows),
-        garg_x_part,
-        best,
-        format_eat_and_intercept(eat, intercept),
-    )
-}
-
-pub fn format_max_no_harmless(
-    hit_row: i32,
-    col_range: (f32, f32),
-    cob_col: Option<i32>,
-    garg_rows: &[i32],
-    modified_min_max_garg_x: Option<(f32, f32)>,
-) -> String {
-    let garg_x_part = match modified_min_max_garg_x {
-        Some((lo, hi)) => format!(" garg_x=[{},{}]", lo, hi),
-        None => String::new(),
-    };
-    let cob_col_part = match cob_col {
-        Some(c) => format!(" cob_col={}", c),
-        None => String::new(),
-    };
-    format!(
-        "max row={} col_range={}~{}{} garg_rows=[{}]{} result=cannot_intercept_without_harm",
-        hit_row,
-        col_range.0,
-        col_range.1,
-        cob_col_part,
-        format_rows(garg_rows),
-        garg_x_part,
-    )
-}
-
-fn fmt_x_col(x: i32) -> String {
-    format!("{}(col={})", x, (x as f32) / 80.)
-}
-
-/// Per-cob-row landing pixels merged across relations with `pick` (max for hit, min for nohit),
-/// over the cob rows that have every relation in `lists` (e.g. three_rows needs a row above).
-fn merge_rows(lists: &[&[(i32, i32)]], pick: fn(i32, i32) -> i32) -> Vec<(i32, i32)> {
-    lists[0]
-        .iter()
-        .filter_map(|&(row, first)| {
-            lists[1..]
+    best: Option<(&[i32], &game::Eat, &game::Intercept)>,
+    x: Option<(f32, f32)>,
+) -> CobLine {
+    let result = match best {
+        Some((pixels, eat, intercept)) => {
+            let cols = pixels
                 .iter()
-                .try_fold(first, |acc, list| {
-                    list.iter()
-                        .find(|&&(r, _)| r == row)
-                        .map(|&(_, x)| pick(acc, x))
-                })
-                .map(|x| (row, x))
-        })
-        .collect()
+                .map(|&p| game::pixel_to_col(p).to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "best_cols=[{cols}] {}",
+                format_eat_and_intercept(eat, intercept)
+            )
+        }
+        None => "result=cannot_intercept_without_harm".into(),
+    };
+    CobLine {
+        label: format!(
+            "max row={hit_row} col_range={}~{}",
+            game::pixel_to_col(pixels.0),
+            game::pixel_to_col(pixels.1),
+        ),
+        tail: cob_col,
+        result: format!(
+            "garg_rows=[{}]{} {result}",
+            format_rows(garg_rows),
+            garg_x_part(x)
+        ),
+    }
 }
 
-/// `label=X` with the value shared by most cob rows, plus `label_rowN=Y` for rows that differ.
-fn fmt_by_row(label: &str, vals: &[(i32, i32)]) -> String {
-    let count = |x: i32| vals.iter().filter(|&&(_, v)| v == x).count();
+fn fmt_x_col(pixel: Option<i32>) -> String {
+    match pixel {
+        Some(x) => format!("{x}(col={})", game::pixel_to_col(x)),
+        None => "cannot".into(),
+    }
+}
+
+/// Show the most common landing and any row-specific exceptions.
+fn fmt_by_row(label: &str, vals: &[(i32, Option<i32>)]) -> String {
+    let count = |x| vals.iter().filter(|&&(_, v)| v == x).count();
     let common = vals
         .iter()
         .map(|&(_, x)| x)
@@ -241,109 +181,55 @@ fn fmt_by_row(label: &str, vals: &[(i32, i32)]) -> String {
     s
 }
 
-fn cob_col_part(cob_col: Option<i32>) -> String {
-    match cob_col {
-        Some(c) => format!(" cob_col={}", c),
-        None => String::new(),
-    }
-}
-
-pub fn format_hit_landing_x(scene: &game::Scene, max_garg_x: i32, cob_col: Option<i32>) -> String {
-    let hit = |rel| game::hit_landing_xs(scene, cob_col, max_garg_x, rel);
-    let (above, same, below) = (hit(RelRow::Above), hit(RelRow::Same), hit(RelRow::Below));
-    match scene {
-        game::Scene::DE | game::Scene::PE => {
-            let two_rows = merge_rows(&[&same, &below], i32::max);
-            let three_rows = merge_rows(&[&above, &same, &below], i32::max);
-            format!(
-                "hit garg_x={} {} {}",
-                max_garg_x,
-                fmt_by_row("two_rows", &two_rows),
-                fmt_by_row("three_rows", &three_rows),
-            )
-        }
-        game::Scene::RE => format!(
-            "hit{} garg_x={} {} {} {}",
-            cob_col_part(cob_col),
-            max_garg_x,
-            fmt_by_row("above", &above),
-            fmt_by_row("same", &same),
-            fmt_by_row("below", &below),
-        ),
-    }
-}
-
-pub fn format_nohit_landing_x(
+pub fn format_landing_x(
     scene: &game::Scene,
-    min_garg_x: i32,
-    cob_col: Option<i32>,
-) -> String {
-    let nohit = |rel| game::nohit_landing_xs(scene, cob_col, min_garg_x, rel);
-    let (above, same, below) = (
-        nohit(RelRow::Above),
-        nohit(RelRow::Same),
-        nohit(RelRow::Below),
-    );
-    match scene {
-        game::Scene::DE | game::Scene::PE => {
-            let two_rows = merge_rows(&[&same, &below], i32::min);
-            format!(
-                "nohit garg_x={} {} {}",
-                min_garg_x,
-                fmt_by_row("two_rows", &two_rows),
-                fmt_by_row("above", &above),
-            )
-        }
-        game::Scene::RE => format!(
-            "nohit{} garg_x={} {} {} {}",
-            cob_col_part(cob_col),
-            min_garg_x,
-            fmt_by_row("above", &above),
-            fmt_by_row("same", &same),
-            fmt_by_row("below", &below),
-        ),
+    mode: game::Landing,
+    range: (f32, f32),
+    tail: Option<i32>,
+) -> CobLine {
+    use game::RelRow::{Above, Below, Same};
+    let (label, x) = match mode {
+        game::Landing::Hit => ("hit", range.1),
+        game::Landing::NoHit => ("nohit", range.0),
+    };
+    let landing = |name: &str, rels: &[game::RelRow]| {
+        fmt_by_row(name, &game::landing_xs(scene, tail, x, rels, mode))
+    };
+    let rows = if scene.is_roof() {
+        format!(
+            "{} {} {}",
+            landing("above", &[Above]),
+            landing("same", &[Same]),
+            landing("below", &[Below])
+        )
+    } else {
+        let two = landing("two_rows", &[Same, Below]);
+        let other = match mode {
+            game::Landing::Hit => landing("three_rows", &[Above, Same, Below]),
+            game::Landing::NoHit => landing("above", &[Above]),
+        };
+        format!("{two} {other}")
+    };
+    CobLine {
+        label: label.into(),
+        tail,
+        result: format!("garg_x={} {rows}", x as i32),
     }
 }
 
-/// Prints result lines of one command computed per cob tail column, merging consecutive tail
-/// columns whose lines are identical apart from `cob_col=N` into `cob_col=A~B`.
-pub fn print_cob_col_lines(lines: &[String]) {
-    let split = |line: &str| -> (Option<i32>, String) {
-        let mut col = None;
-        let rest: Vec<&str> = line
-            .split(' ')
-            .map(
-                |tok| match tok.strip_prefix("cob_col=").map(str::parse::<i32>) {
-                    Some(Ok(c)) => {
-                        col = Some(c);
-                        "cob_col=*"
-                    }
-                    _ => tok,
-                },
-            )
-            .collect();
-        (col, rest.join(" "))
-    };
-    let mut groups: Vec<(i32, i32, String)> = Vec::new();
-    for line in lines {
-        match split(line) {
-            (Some(c), key) => match groups.last_mut() {
-                Some((_, last, k)) if *k == key && *last + 1 == c => *last = c,
-                _ => groups.push((c, c, key)),
-            },
-            (None, _) => outln!("{}", line),
-        }
-    }
-    for (first, last, key) in groups {
-        let cols = if first == last {
-            first.to_string()
-        } else {
-            format!("{}~{}", first, last)
+pub fn print_cob_col_lines(lines: &[CobLine]) {
+    for group in lines.chunk_by(|a, b| {
+        a.tail.zip(b.tail).is_some_and(|(x, y)| x + 1 == y)
+            && a.label == b.label
+            && a.result == b.result
+    }) {
+        let first = &group[0];
+        let tail = match first.tail {
+            None => String::new(),
+            Some(c) if group.len() == 1 => format!(" cob_col={c}"),
+            Some(c) => format!(" cob_col={c}~{}", c + group.len() as i32 - 1),
         };
-        outln!(
-            "{}",
-            key.replacen("cob_col=*", &format!("cob_col={}", cols), 1)
-        );
+        outln!("{}{} {}", first.label, tail, first.result);
     }
 }
 

@@ -1,50 +1,19 @@
-//! `puc ipp` — 热过渡 (hot transition).
-//!
-//! Given a transition timing, compute the landing-column windows that hit both the
-//! zomboni (冰车) and the digger (矿工) together — for back/front yard (收两行/收三行) and roof
-//! per cob column.
-//!
-//! When the accelerated-wave length (`wave_len`) is supplied, also compute the fastest garg's
-//! x at the transition (it spawned `wave_len` earlier and is iced at `ice` of the new wave)
-//! and the cob column for that "virtual" position (炸虚落点). Omitting `wave_len` skips the
-//! 炸虚落点 calculation. `ice <= 0` means no ice.
+//! `puc ipp` — hot transition. Ground shots collect the whole zomboni and digger
+//! batches. Roof shots collect the whole zomboni batch for the requested row.
 
-use super::{fmt_col, Wave};
+use super::geometry::{garg_safe, Batch, Geometry, Span};
+use super::{fmt_col, fmt_pixel, ExplodeKind, SceneArg, Wave};
 use crate::{positions, variants};
 
-// back/front collect offsets: (zomboni_lo_off, zomboni_hi_off, miner_lo_off, miner_hi_off)
-const BACK2: (i32, i32, i32, i32) = (107, 274, 57, 199);
-const BACK3: (i32, i32, i32, i32) = (104, 271, 50, 192);
-const FRONT2: (i32, i32, i32, i32) = (106, 273, 54, 196);
-const FRONT3: (i32, i32, i32, i32) = (99, 266, 43, 185);
-
-// roof cob horizontal damage distance per cob column (1,2,3,4,5,6,7/8), for hit above/same/below
-const ROOF_ABOVE: [i32; 7] = [115, 115, 115, 115, 115, 113, 111];
-const ROOF_SAME: [i32; 7] = [111, 114, 115, 115, 115, 115, 115];
-const ROOF_BELOW: [i32; 7] = [21, 67, 88, 102, 110, 114, 114];
-
-fn car_miner_range(
-    car_fast: f32,
-    car_slow: f32,
-    miner_fast: f32,
-    miner_slow: f32,
-    off: (i32, i32, i32, i32),
-) -> (f64, f64) {
-    let (zlo, zhi, mlo, mhi) = off;
-    let zomboni_lo = (car_slow.floor() as f64 - zlo as f64) / 80.0;
-    let zomboni_hi = (car_fast.floor() as f64 + zhi as f64) / 80.0;
-    let miner_lo = (miner_slow.floor() as f64 - mlo as f64) / 80.0;
-    let miner_hi = (miner_fast.floor() as f64 + mhi as f64) / 80.0;
-    (zomboni_lo.max(miner_lo), zomboni_hi.min(miner_hi))
-}
-
-// Like `fmt_range`, but an empty interval keeps its raw (reversed) endpoints so the user sees
-// how far apart the zomboni and digger windows are.
-fn fmt_ipp_range(lo: f64, hi: f64) -> String {
-    if lo > hi + 1e-9 {
-        format!("—({}~{})", fmt_col(lo), fmt_col(hi))
+fn yard_range(window: Span) -> String {
+    let legal = window.intersect(Span::COB_FIELD);
+    if window.is_empty() {
+        // Preserve the gap between incompatible car and digger windows.
+        format!("—({})", window.columns())
+    } else if legal.is_empty() {
+        "—".to_string()
     } else {
-        format!("{}~{}", fmt_col(lo), fmt_col(hi))
+        legal.columns()
     }
 }
 
@@ -52,79 +21,77 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
     if transition < 0 {
         return Err(t!("calc_bad_time").to_string());
     }
-
-    let new_wave_ice: Vec<i32> = if ice > 0 { vec![ice] } else { vec![] };
-    // 炸虚落点 depends on the accelerated-wave length; skip it when wave_len is absent.
-    let virtual_landing = match wave_len {
-        Some(wave_len) => {
-            if wave_len < 0 {
-                return Err(t!("ipp_wave_len_nonnegative").to_string());
-            }
-            // On the garg's clock the ice is at wave_len + ice and the transition at
-            // wave_len + transition.
-            let garg_ice: Vec<i32> = new_wave_ice.iter().map(|&i| wave_len + i).collect();
-            let garg_x = positions::garg_x(&garg_ice, wave_len + transition).0;
-            let virtual_cob = (garg_x.floor() as f64 - 126.0) / 80.0;
-            Some((wave_len, garg_x, virtual_cob))
-        }
-        None => None,
+    if wave_len.is_some_and(|len| len < 0) {
+        return Err(t!("ipp_wave_len_nonnegative").to_string());
+    }
+    let new_ice = (ice > 0 && ice <= transition).then_some(ice);
+    let motion = |v: &variants::Variant| {
+        positions::x_motion(v, Wave::Normal, new_ice.as_slice(), transition)
+            .map(Batch::new)
+            .ok_or_else(|| t!("ipp_gone", zombie = v.key).to_string())
     };
+    let car = variants::get("zomboni");
+    let cars = motion(car)?;
+    let diggers = [variants::get("digger"), variants::get("digger_reverse")];
+    // During the turn, some diggers can already be walking back with a different
+    // defense box. Each phase contributes only its own positions.
+    let miners: Vec<_> = diggers
+        .iter()
+        .filter_map(|&v| {
+            positions::x_at(v, Wave::Normal, new_ice.as_slice(), transition)
+                .map(|x| (v, Batch::new(x)))
+        })
+        .collect();
+    if miners.is_empty() {
+        // An early wave has positions but is not damageable yet. An expired one is an error.
+        motion(diggers[0])?;
+    }
+    let car_full = cars.full(car);
+    let both_full = car_full && !miners.is_empty() && miners.iter().all(|(v, b)| b.full(v));
 
-    // Zomboni and digger of the new wave at the transition (both ignore ice while digging/driving),
-    // and whether the whole batch is inside the damage domain (the same test as coord's 全伤).
-    let at = |key: &str| -> Result<(f32, f32, bool), String> {
-        let v = variants::select(Some(key))?[0];
-        let (a, b) = positions::x_motion(v, Wave::Normal, &new_wave_ice, transition)
-            .ok_or_else(|| t!("ipp_gone", zombie = key).to_string())?;
-        let (a, b) = (a as f32, b as f32);
-        let full = v.dmg_range.0 as f32 <= a.trunc() && b.trunc() <= v.dmg_range.1 as f32;
-        Ok((a, b, full))
-    };
-    let (car_fast, car_slow, car_full) = at("zomboni")?;
-    let (miner_fast, miner_slow, miner_full) = at("digger")?;
-    let both_full = car_full && miner_full;
-    let yard = |off| {
-        let (lo, hi) = car_miner_range(car_fast, car_slow, miner_fast, miner_slow, off);
-        if !both_full {
-            "—".to_string()
-        } else if lo > hi + 1e-9 {
-            fmt_ipp_range(lo, hi)
-        } else {
-            // Landing columns stay within the field, as in coord.
-            fmt_ipp_range(lo.max(0.0), hi.min(10.0))
-        }
-    };
-
-    match virtual_landing {
-        Some((wave_len, garg_x, virtual_cob)) => outln!(
+    if let Some(len) = wave_len {
+        let tick = len
+            .checked_add(transition)
+            .ok_or("wave_len + transition > i32::MAX")?;
+        let garg_ice = new_ice.map(|i| len + i);
+        let x = positions::garg_x(garg_ice.as_slice(), tick).0;
+        outln!(
             "ipp transition={} wave_len={} ice={} garg_x={} cob_col={}",
             transition,
-            wave_len,
+            len,
             ice,
-            fmt_col(garg_x as f64),
-            fmt_col(virtual_cob),
-        ),
-        None => outln!("ipp transition={}", transition),
+            fmt_col(x as f64),
+            garg_safe(x),
+        );
+    } else {
+        outln!("ipp transition={}", transition);
     }
 
-    outln!(
-        "  {:<6} {:<2}={:<12} {:<2}={}",
-        t!("ipp_back"),
-        t!("ipp_two_rows"),
-        yard(BACK2),
-        t!("ipp_three_rows"),
-        yard(BACK3)
-    );
-    outln!(
-        "  {:<6} {:<2}={:<12} {:<2}={}",
-        t!("ipp_front"),
-        t!("ipp_two_rows"),
-        yard(FRONT2),
-        t!("ipp_three_rows"),
-        yard(FRONT3)
-    );
+    for (scene, label) in [
+        (SceneArg::Pe, t!("ipp_back")),
+        (SceneArg::De, t!("ipp_front")),
+    ] {
+        let geom = Geometry::new(scene, ExplodeKind::Cob, None)?;
+        let yard = |above| {
+            if !both_full {
+                return "—".to_string();
+            }
+            let mut window = geom.yard_window(car, cars, above);
+            for &(v, b) in &miners {
+                window = window.intersect(geom.yard_window(v, b, above));
+            }
+            yard_range(window)
+        };
+        outln!(
+            "  {:<6} {:<2}={:<12} {:<2}={}",
+            label,
+            t!("ipp_two_rows"),
+            yard(false),
+            t!("ipp_three_rows"),
+            yard(true),
+        );
+    }
 
-    // roof: single cob-landing column to hit zomboni at the row above/same/below, per cob col.
     outln!(
         "  {} {:<8} {:<8} {}",
         t!("ipp_roof"),
@@ -132,22 +99,26 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         t!("ipp_same"),
         t!("ipp_below")
     );
-    let labels = ["1", "2", "3", "4", "5", "6", "7/8"];
-    for i in 0..7 {
-        let col = |d: i32| {
+    for (tail, label) in (1..=7).zip(["1", "2", "3", "4", "5", "6", "7/8"]) {
+        let geom = Geometry::new(SceneArg::Re, ExplodeKind::Cob, Some(tail))?;
+        let col = |row, off| {
             if car_full {
-                fmt_col((car_fast.floor() as f64 - d as f64 + 7.0) / 80.0)
-            } else {
-                "—".to_string()
+                if let Some(hit) = geom.landings(car, cars, row, off).first() {
+                    return fmt_pixel(hit.lo);
+                }
             }
+            "—".to_string()
         };
-        outln!(
-            "  {:<6} {:<8} {:<8} {}",
-            labels[i],
-            col(ROOF_ABOVE[i]),
-            col(ROOF_SAME[i]),
-            col(ROOF_BELOW[i])
-        );
+        let same = col(2, 0);
+        let below = col(2, 1);
+        outln!("  {:<6} {:<8} {:<8} {}", label, col(2, -1), same, below);
+        if geom.row1_exception() {
+            let same1 = col(1, 0);
+            let below1 = col(1, 1);
+            if same1 != same || below1 != below {
+                outln!("  {:<6} {:<8} {:<8} {}", "1@row1", "—", same1, below1);
+            }
+        }
     }
     Ok(())
 }

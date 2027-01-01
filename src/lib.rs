@@ -12,6 +12,7 @@ mod output;
 i18n!("locales", fallback = "zh");
 
 pub mod calc;
+pub mod commands;
 mod constants;
 pub mod docs;
 mod game;
