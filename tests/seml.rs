@@ -30,7 +30,7 @@ fn directive_can_supply_the_type_but_cannot_contradict_it() {
 
 #[test]
 fn reuse_expands_expressions_ranges_and_relative_times() {
-    let abbreviated = "ncobs:2\nSET t 76\nSET t t+24\nw1~2 900\nP t 1 9\nP +100 1 9";
+    let abbreviated = "ncobs:2\nSET t 76\nSET t t+(99/4)\nw1~2 900\nP t 1 9\nP +100 1 9";
     let explicit = "ncobs:2\nw 900\nP 100 1 9\nP 200 1 9\nw 900\nP 100 1 9\nP 200 1 9";
     let schedule = gaps(&run(Some(Reuse), explicit, true).unwrap());
     assert!(!schedule.is_empty());

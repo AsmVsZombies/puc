@@ -1,28 +1,57 @@
 # PvZ's Ultimate Calculator
 
-集成诸常用键控炮阵计算器的非交互式 CLI / MCP 工具，便于 AI Agent 使用。
+《植物大战僵尸》键控炮阵计算器。可在命令行计算落点、时机和拦截区间，运行 SEML 模拟，也可通过 MCP 接入 AI 助手。
 
-采用的时间单位为 cs；炮的时机两种时间基准相同，冰与核的时机为 AvZ 生效时刻（`seml` 子命令仍以 `avzTime` 字段为准）；列单位为格（1 格 = 80 px），以炮落点为基准。
-行以爆炸物为主语称呼（收上行 / 收本行 / 收下行；两行 = 本行 + 下行，三行 = 上行 + 本行 + 下行）。
-术语与约定见 `puc docs conventions`、`puc://docs/conventions` 或 [doc/conventions.md](doc/conventions.md)。
-求解示例见 `puc docs examples`、`puc://docs/examples` 或 [doc/examples.md](doc/examples.md)。
+## 安装与使用
 
-## 构建与使用
+PyPI 包名为 `puc-cli`，命令为 `puc`。预编译包面向 Windows x86-64、Linux x86-64（glibc 2.28 及以上）和搭载 Apple 芯片的 macOS。
+安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，用以下命令安装并查看求解示例。
 
 ```sh
-# 构建
-cargo build --release
-
-# 添加至 Claude Code
-claude mcp add --scope user --transport stdio puc "C:\path\to\puc" mcp-server
-
-# 添加至 Codex
-codex mcp add puc "C:\path\to\puc" mcp-server
+uv tool install puc-cli
+puc --version
+puc docs examples
 ```
 
-输出语言在运行时选择（`--lang zh|en` 或 `PUC_LANG` 环境变量，默认 `zh`）。
+用 `uv tool upgrade puc-cli` 更新。若安装后找不到 `puc`，运行 `uv tool update-shell` 后重新打开终端。
+只想试用时可直接运行 `uvx --from puc-cli puc coord 400`。
+也可从 [GitHub Releases](https://github.com/AsmVsZombies/puc/releases) 下载对应平台的压缩包，解压后直接运行 `puc`。
 
-仅构建 CLI 可用 `cargo build --release --no-default-features`。
+### 接入 MCP
+
+装好 uv 后，按所用客户端选择一条命令。
+
+```sh
+claude mcp add --scope user --transport stdio puc -- uvx --from puc-cli puc mcp-server
+codex mcp add puc -- uvx --from puc-cli puc mcp-server
+```
+
+若已安装 `puc`，也可将 `uvx --from puc-cli puc mcp-server` 换成 `puc mcp-server`。
+
+### 从源码构建
+
+需要 Rust 工具链和支持 C++17 的编译器。在 Git 仓库根目录拉取模拟器子模块并构建。
+
+```sh
+git submodule update --init --recursive
+cargo build --release --locked
+```
+
+可执行文件位于 `target/release/`。仅构建命令行工具可加 `--no-default-features` 关闭 MCP 服务端。
+
+## 使用约定
+
+默认输出中文，可用 `--lang zh|en` 或环境变量 `PUC_LANG` 选择语言。
+
+时间单位为厘秒（cs）。炮的时机在炮等效时间与 AvZ 时间下相同，冰与核用 AvZ 生效时刻（`seml` 以 `avzTime` 字段为准）。列以炮落点为基准，1 格 = 80 px。
+行以爆炸物为主语，分为收上行、收本行、收下行。两行指本行 + 下行，三行指上行 + 本行 + 下行。
+
+| 文档 | 命令行 | MCP 资源 |
+| --- | --- | --- |
+| [术语与约定](https://github.com/AsmVsZombies/puc/blob/main/doc/conventions.md) | `puc docs conventions` | `puc://docs/conventions` |
+| [求解示例](https://github.com/AsmVsZombies/puc/blob/main/doc/examples.md) | `puc docs examples` | `puc://docs/examples` |
+| [拦截指令语法](https://github.com/AsmVsZombies/puc/blob/main/doc/intercept.md) | `puc docs intercept` | `puc://docs/intercept` |
+| [SEML 语法](https://github.com/AsmVsZombies/puc/blob/main/doc/seml.md) | `puc docs seml` | `puc://docs/seml` |
 
 ## 子命令
 
@@ -35,7 +64,7 @@ puc intercept "pe; wave 1 400 800; delay 8.8"
 # delay row=1,5 col=8.8 garg_rows=[1,2,5,6] intercept=212~230 eat=410 iceable=446
 ```
 
-完整语法与模型的简化：`puc docs intercept`、`puc://docs/intercept`（MCP 资源）或 [doc/intercept.md](doc/intercept.md)。
+完整语法与模型的简化见 `puc docs intercept`。
 
 ### `puc coord`: 落点计算器
 
@@ -106,7 +135,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 
 `--compact` 省略明细，`--strict` 让未知头部参数报错（默认跳过），`--csv` 额外导出 CSV，`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
 
-完整语法：`puc docs seml`、`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
+完整语法见 `puc docs seml`。
 
 ### `puc docs`: 离线文档
 
@@ -118,7 +147,7 @@ puc docs <conventions|seml|intercept|examples>
 
 ### `puc mcp-server`: MCP 服务端
 
-将所有子命令作为工具暴露，通过标准 stdio 提供 MCP 服务。
+通过标准输入输出提供六个计算和模拟工具。四份离线文档以 MCP 资源提供。
 
 ## 致谢
 

@@ -1,6 +1,6 @@
 [package]
 name = "puc"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "PvZ's Ultimate Calculator"
 license = "MIT"
@@ -12,8 +12,8 @@ members = ["crates/pvz-emulator-sys"]
 
 [dependencies]
 pvz-emulator-sys = { path = "crates/pvz-emulator-sys" }
-evalexpr = "13.1.0"
-termcolor = "1.2"
+# The last MIT-licensed release. evalexpr 12 and later use AGPL-3.0-only.
+evalexpr = "11.3.1"
 csv = "1.1.6"
 lazy_static = "1.4.0"
 num-integer = "0.1.45"

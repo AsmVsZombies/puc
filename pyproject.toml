@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin==1.17.3"]
+build-backend = "maturin"
+
+[project]
+name = "puc-cli"
+dynamic = ["version", "description"]
+readme = "README.md"
+license = "MIT"
+license-files = [
+    "LICENSE",
+    "crates/pvz-emulator-sys/vendor/LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+]
+
+[project.urls]
+Repository = "https://github.com/AsmVsZombies/puc"
+Changelog = "https://github.com/AsmVsZombies/puc/releases"
+
+[tool.maturin]
+bindings = "bin"
+locked = true
+strip = true

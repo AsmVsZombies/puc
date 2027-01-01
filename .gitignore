@@ -1,5 +1,6 @@
-Cargo.lock
 target/
+/dist/
+.venv/
 .vscode/
 .planning/
 /*.seml
