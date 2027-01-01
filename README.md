@@ -22,7 +22,7 @@ codex mcp add puc "C:\path\to\puc" mcp-server
 
 输出语言在运行时选择（`--lang zh|en` 或 `PUC_LANG` 环境变量，默认 `zh`）。
 
-不需要 MCP 服务端时可去掉异步栈：`cargo build --release --no-default-features`。
+仅构建 CLI 可用 `cargo build --release --no-default-features`。
 
 ## 子命令
 
@@ -104,7 +104,7 @@ puc seml [--compact] [--strict] [--csv <目标>] [--threads <N>] [类型] <文�
 | `survive` | 受击率 / 存活统计 |
 | `reuse` | 用炮复用计算（纯时间计算，不跑模拟器） |
 
-`--compact` 省略明细；`--strict` 遇未知行报错（默认跳过；所选测试不使用的已知参数总是报错）；`--csv` 额外导出 CSV；`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
+`--compact` 省略明细，`--strict` 让未知头部参数报错（默认跳过），`--csv` 额外导出 CSV，`--threads` 设置模拟线程数（默认为逻辑核心数的一半）。
 
 完整语法：`puc docs seml`、`puc://docs/seml`（MCP 资源）或 [doc/seml.md](doc/seml.md)。
 
@@ -123,6 +123,6 @@ puc docs <conventions|seml|intercept|examples>
 ## 致谢
 
 - [拦截计算器](https://github.com/Rottenham/pvz-interception-calculator-rust)（`puc intercept` 基于此重写）
-- [万能表](https://www.bilibili.com/opus/952670329504792593)（`coord` / `time` / `extreme` / `ipp` 的计算方法来源；坐标现由内置模型计算）
+- [万能表](https://www.bilibili.com/opus/952670329504792593)（`coord` / `time` / `extreme` / `ipp` 的计算方法来源）
 - [pvz-emulator](https://github.com/Rottenham/pvz-emulator-examples)（`puc seml` 内置模拟器）
 - [SEML](https://github.com/Rottenham/seml)（SEML 语法）
