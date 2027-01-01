@@ -4,6 +4,7 @@ use crate::game::{
     self, IntVec2, Landing, RelRow, Scene, COB_X_SHIFT, COL_WIDTH, MAX_HIT_COL_PIXEL, ROOF_FLAT_X,
     ROOF_SLOPE_WIDTH,
 };
+use crate::positions::{HitBand, Sample};
 use crate::variants::Variant;
 
 // A time query revisits the same vertical distances across thousands of ticks.
@@ -73,13 +74,14 @@ pub(super) fn garg_safe(x: f32) -> String {
 
 /// mX truncates toward zero, but the roof height depends on the original mPosX.
 #[derive(Clone, Copy)]
-pub(super) struct Batch {
+pub(super) struct Batch<'a> {
     pub x: Span,
     left: f32,
     right: f32,
+    bands: &'a [HitBand],
 }
 
-impl Batch {
+impl<'a> Batch<'a> {
     pub fn new((lo, hi): (f64, f64)) -> Self {
         let (left, right) = (lo as f32, hi as f32);
         Self {
@@ -89,7 +91,17 @@ impl Batch {
             },
             left,
             right,
+            bands: &[],
         }
+    }
+
+    pub fn sample(s: &'a Sample) -> Self {
+        Self::new(s.x).with_bands(&s.bands)
+    }
+
+    pub fn with_bands(mut self, bands: &'a [HitBand]) -> Self {
+        self.bands = bands;
+        self
     }
 
     pub fn pixels((lo, hi): (i32, i32)) -> Self {
@@ -97,6 +109,7 @@ impl Batch {
             x: Span { lo, hi },
             left: lo as f32,
             right: hi as f32,
+            bands: &[],
         }
     }
 
@@ -192,13 +205,6 @@ impl Geometry {
     }
 
     pub fn target(&self, v: &Variant, lane: i32) -> Target {
-        let y = self.scene.zombie_base_y() + (lane - 1) * self.scene.row_height() - v.h;
-        // Take the highest bottom and the lowest top to cover every jump phase.
-        let (top, bottom) = match v.key {
-            "pogo" => (-9, -49),
-            "balloon" => (-30, -30),
-            _ => (0, 0),
-        };
         Target {
             roof: self.scene.is_roof(),
             reach: match self.kind {
@@ -206,8 +212,8 @@ impl Geometry {
                 ExplodeKind::Doom => &DOOM_REACH,
             },
             def_x: v.def_x,
-            top: y + v.def_y.0 + top,
-            bottom: y + v.def_y.1 + bottom,
+            base: self.scene.zombie_base_y() + (lane - 1) * self.scene.row_height(),
+            vertical: v.vertical(),
         }
     }
 
@@ -279,15 +285,49 @@ pub(super) struct Target {
     roof: bool,
     reach: &'static [i32],
     def_x: (i32, i32),
-    top: i32,
-    bottom: i32,
+    base: i32,
+    vertical: (i32, i32),
 }
 
 impl Target {
+    fn window(&self, x: Span, (top, bottom): (i32, i32), cy: i32) -> Span {
+        // The game tests the top first, even for an initially negative height.
+        let dy = if cy < top {
+            top - cy
+        } else {
+            (cy - bottom).max(0)
+        };
+        let Some(&reach) = self.reach.get(dy as usize) else {
+            return Span::EMPTY;
+        };
+        Span {
+            lo: x.hi + self.def_x.0 - reach,
+            hi: x.lo + self.def_x.1 + reach,
+        }
+    }
+
     /// Center x values that hit every position in this batch for a fixed explosion y.
     /// On the slope, mY is constant per four pixels. For each such strip it suffices
     /// to check the two ends, intersecting the results across the entire batch.
     pub fn centers(&self, batch: Batch, cy: i32) -> Span {
+        let cy = cy - self.base;
+        // Pool entry and digging are level-ground trajectories. Never pair the
+        // right edge of one group with a height reached only by another.
+        if !self.roof {
+            if batch.bands.is_empty() {
+                return self.window(batch.x, self.vertical, cy);
+            }
+            return batch
+                .bands
+                .iter()
+                .filter_map(|band| {
+                    let (lo, hi) = band.x;
+                    let x = batch.x.intersect(Span { lo, hi });
+                    (!x.is_empty()).then(|| self.window(x, band.y, cy))
+                })
+                .reduce(Span::intersect)
+                .unwrap_or(Span::EMPTY);
+        }
         let left = game::roof_y_shift(batch.left, self.roof) as i32;
         let right = game::roof_y_shift(batch.right, self.roof) as i32;
         let mut allowed = Span {
@@ -296,10 +336,6 @@ impl Target {
         };
         let mut x_hi = batch.x.hi;
         for rise in right..=left {
-            let dy = (self.top + rise - cy).max(cy - self.bottom - rise).max(0);
-            let Some(&reach) = self.reach.get(dy as usize) else {
-                return Span::EMPTY;
-            };
             let edge = ROOF_FLAT_X - (rise + 1) * ROOF_SLOPE_WIDTH;
             // The strip starts just to the right of edge. Truncation rounds negative x up.
             let x_lo = if rise == left {
@@ -307,10 +343,11 @@ impl Target {
             } else {
                 edge + i32::from(edge < 0)
             };
-            allowed = allowed.intersect(Span {
-                lo: x_hi + self.def_x.0 - reach,
-                hi: x_lo + self.def_x.1 + reach,
-            });
+            allowed = allowed.intersect(self.window(
+                Span { lo: x_lo, hi: x_hi },
+                self.vertical,
+                cy - rise,
+            ));
             if allowed.is_empty() {
                 break;
             }

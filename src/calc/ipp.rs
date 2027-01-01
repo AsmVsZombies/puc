@@ -38,8 +38,7 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
     let miners: Vec<_> = diggers
         .iter()
         .filter_map(|&v| {
-            positions::x_at(v, Wave::Normal, new_ice.as_slice(), transition)
-                .map(|x| (v, Batch::new(x)))
+            positions::sample_at(v, Wave::Normal, new_ice.as_slice(), transition).map(|s| (v, s))
         })
         .collect();
     if miners.is_empty() {
@@ -47,7 +46,8 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
         motion(diggers[0])?;
     }
     let car_full = cars.full(car);
-    let both_full = car_full && !miners.is_empty() && miners.iter().all(|(v, b)| b.full(v));
+    let both_full =
+        car_full && !miners.is_empty() && miners.iter().all(|(v, s)| Batch::sample(s).full(v));
 
     if let Some(len) = wave_len {
         let tick = len
@@ -77,8 +77,8 @@ pub fn run(transition: i32, wave_len: Option<i32>, ice: i32) -> Result<(), Strin
                 return "—".to_string();
             }
             let mut window = geom.yard_window(car, cars, above);
-            for &(v, b) in &miners {
-                window = window.intersect(geom.yard_window(v, b, above));
+            for (v, s) in &miners {
+                window = window.intersect(geom.yard_window(v, Batch::sample(s), above));
             }
             yard_range(window)
         };

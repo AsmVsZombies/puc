@@ -38,13 +38,29 @@ pub struct Variant {
     pub dmg_range: (i32, i32), // leftmost / rightmost x still fully damageable
     pub def_x: (i32, i32),     // defense box x offset / right
     pub def_y: (i32, i32),     // defense box y offset / bottom
-    pub h: i32,                // 僵尸h
+    pub h: i32,                // elevation relative to the base of the lane
 }
 
 impl Variant {
     /// Losing a balloon or pogo stick requires an interaction that has no spawn trajectory.
     pub fn hypothetical_only(&self) -> bool {
         self.model == Model::Hypothetical
+    }
+
+    /// Vertical extent relative to the lane for a fixed-position query.
+    /// A timed query also accounts for the changing depth during entry and exit.
+    pub(crate) fn vertical(&self) -> (i32, i32) {
+        let top = self.def_y.0 - self.h;
+        let bottom = self.def_y.1 - self.h;
+        match self.model {
+            Model::Duck | Model::Dc { pool: true } => (40, 122),
+            Model::Snorkel { ashore: false } => (-10, 120),
+            Model::Dolphin { swimming: true } => (0, 125),
+            _ if self.base == ZombieType::Balloon => (top - 30, bottom - 30),
+            // Cover every jump phase with the lowest top and the highest bottom.
+            Model::Walk if self.base == ZombieType::Pogo => (top - 9, bottom - 49),
+            _ => (top, bottom),
+        }
     }
 
     pub fn has_trajectory(&self, wave: Wave) -> bool {
@@ -133,9 +149,9 @@ fn specs() -> Vec<Spec> {
         Spec("gargantuar", Gargantuar, Walk, NONE_OVER),
         Spec("flag", Flag, Walk, NONE_OVER),
         // Pool lanes and state variants.
-        Spec("duck", Regular, Model::Duck, h(-40)),
-        Spec("duck_dc_fast", DCFast, Dc { pool: true }, h(-40)),
-        Spec("duck_dc_slow", DCSlow, Dc { pool: true }, h(-40)),
+        Spec("duck", Regular, Model::Duck, NONE_OVER),
+        Spec("duck_dc_fast", DCFast, Dc { pool: true }, NONE_OVER),
+        Spec("duck_dc_slow", DCSlow, Dc { pool: true }, NONE_OVER),
         Spec(
             "snorkel_ashore",
             Snorkel,
@@ -152,16 +168,12 @@ fn specs() -> Vec<Spec> {
                 ..NONE_OVER
             },
         ),
-        Spec("duck_flag", Flag, Model::Duck, h(-40)),
+        Spec("duck_flag", Flag, Model::Duck, NONE_OVER),
         Spec(
             "dolphin_swim",
             DolphinRider,
             Model::Dolphin { swimming: true },
-            Over {
-                dmg_range: Some((-99, 780)),
-                def_x: Some((20, 62)),
-                ..NONE_OVER
-            },
+            NONE_OVER,
         ),
         Spec("balloon_ground", Balloon, Model::Hypothetical, h(0)),
         Spec(

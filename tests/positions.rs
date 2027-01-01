@@ -12,10 +12,16 @@ fn flag_zombies_only_appear_in_flag_waves() {
 }
 
 #[test]
-fn a_digger_changes_direction_after_resurfacing() {
+fn a_digger_turns_as_it_starts_to_surface() {
     let digging = positions::track(variant("digger"), Wave::Normal, &[], None);
     let returning = positions::track(variant("digger_reverse"), Wave::Normal, &[], None);
-    assert!(digging.at(500).is_some() && returning.at(500).is_none());
+    let crossing = digging
+        .ticks()
+        .iter()
+        .position(|x| x.is_some_and(|(left, _)| left < 10.0))
+        .unwrap();
+    let turn = returning.ticks().iter().position(Option::is_some).unwrap();
+    assert_eq!(turn, crossing + 1);
     assert!(digging.at(3000).is_none() && returning.at(3000).is_some());
     assert!(digging
         .ticks()

@@ -6,8 +6,8 @@
 //! by the tick of each phase change and merged within each damage box. The dancer's
 //! entrance is its moonwalk cut at the first ice or the summon; DC rows are mean ± 5σ.
 //!
-//! Freezes are tried at their shortest and longest length only, so the extremes are
-//! approximate (sub-pixel).
+//! Bounds are approximate. Some paths sample intermediate animation periods
+//! or use the shortest and longest possible freeze instead of every duration.
 
 mod chain;
 pub use chain::edge_x;
@@ -19,10 +19,24 @@ use chain::{DcStep, Path, Side};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+/// Integer horizontal extent for one vertical hit box, relative to the lane.
+/// Only pool and emergence transitions need more than the variant's default box.
+pub(crate) struct HitBand {
+    pub x: (i32, i32),
+    pub y: (i32, i32),
+}
+
+pub(crate) struct Sample {
+    pub x: (f64, f64),
+    pub bands: Vec<HitBand>,
+}
+
 /// Per-tick x extremes `(min, max)`; `None` where the row does not apply (before the batch
 /// reaches the damage domain, outside the row's phases, after the zombie is gone).
+#[derive(Default)]
 pub struct Track {
     x: Vec<Option<(f64, f64)>>,
+    bands: Vec<Vec<HitBand>>,
 }
 
 impl Track {
@@ -35,6 +49,10 @@ impl Track {
     /// Entries for ticks `0..len`.
     pub fn ticks(&self) -> &[Option<(f64, f64)>] {
         &self.x
+    }
+
+    pub(crate) fn bands(&self, tick: usize) -> &[HitBand] {
+        self.bands.get(tick).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -71,6 +89,10 @@ fn int_x(x: f64) -> i32 {
 
 /// x extremes `(min, max)` of a variant at `tick`, or `None` where the row does not apply.
 pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64)> {
+    sample_at(v, wave, ice, tick).map(|s| s.x)
+}
+
+pub(crate) fn sample_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<Sample> {
     if !v.has_trajectory(wave) || tick < 0 {
         return None;
     }
@@ -83,9 +105,21 @@ pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64
             }
             let (s0, s1) = spawn(v.base, wave);
             let (lo, hi) = land(v.base).dx_at(&rel(&ice), i64::from(tick));
-            Some((to_x(s0, hi), to_x(s1, lo)))
+            Some(Sample {
+                x: (to_x(s0, hi), to_x(s1, lo)),
+                bands: vec![],
+            })
         }
-        _ => side_track(v, wave, &ice, tick, true).at(tick),
+        _ => {
+            let mut track = side_track(v, wave, &ice, tick, true);
+            let x = track.at(tick)?;
+            let bands = track
+                .bands
+                .get_mut(tick as usize)
+                .map(std::mem::take)
+                .unwrap_or_default();
+            Some(Sample { x, bands })
+        }
     }
 }
 
@@ -94,7 +128,7 @@ pub fn x_at(v: &Variant, wave: Wave, ice: &[i32], tick: i32) -> Option<(f64, f64
 /// realization is within 3 px of `hi` and after the fastest is 2 px left of `lo`.
 pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -> Track {
     if !v.has_trajectory(wave) {
-        return Track { x: vec![] };
+        return Track::default();
     }
     let ice = effective(ice);
     match v.model {
@@ -103,7 +137,7 @@ pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -
             let from = info.min_cs.max(info.from);
             let end = info.end.min(info.cut);
             if end < from {
-                return Track { x: vec![] };
+                return Track::default();
             }
             let d = walk_range(v.base, &ice, from, end);
             let (s0, s1) = spawn(v.base, wave);
@@ -115,7 +149,7 @@ pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -
                     })
                 })
                 .collect();
-            Track { x }
+            Track { x, bands: vec![] }
         }
         Model::Duck if v.base == ZombieType::Regular => {
             let t_end = bounds.map_or(i32::MAX, |(lo, _)| duck_cut(v, wave, &ice, lo));
@@ -130,7 +164,7 @@ pub fn track(v: &Variant, wave: Wave, ice: &[i32], bounds: Option<(i32, i32)>) -
 fn duck_cut(v: &Variant, wave: Wave, ice: &[i32], lo: i32) -> i32 {
     let p = chain::duck(Side::Fast, spawn(v.base, wave).0, ice, i32::MAX, true);
     p.iter()
-        .position(|&x| x < lo as f64 - 5.0)
+        .position(|&(x, _)| x < lo as f64 - 5.0)
         .map_or(i32::MAX, |i| i as i32)
 }
 
@@ -335,10 +369,7 @@ fn side_track(v: &Variant, wave: Wave, ice: &[i32], t_end: i32, filtered: bool) 
         Model::Snorkel { ashore } => phases(ashore),
         Model::Dolphin { swimming } => phases(swimming),
         Model::Digger { returning } => phases(returning),
-        Model::Duck if v.base == ZombieType::Flag => {
-            chain::cohort::track(v.base, spawn, ice, t_end, None)
-        }
-        Model::Duck => pair(spawn, |side, x| chain::duck(side, x, ice, t_end, false)),
+        Model::Duck => chain::cohort::track(v.base, spawn, ice, t_end, None),
         Model::Zomboni => pair(spawn, |side, x| chain::zomboni(side, x, t_end)),
         Model::Dc { pool } => {
             let land = if v.base == ZombieType::DCSlow {
@@ -346,9 +377,7 @@ fn side_track(v: &Variant, wave: Wave, ice: &[i32], t_end: i32, filtered: bool) 
             } else {
                 DC_WALK
             };
-            pair(spawn, |side, x| {
-                chain::dc(side, x, ice, land, pool.then_some(DC_SWIM), t_end)
-            })
+            chain::cohort::dc(spawn, ice, land, pool.then_some(DC_SWIM), t_end)
         }
         Model::Dancing => pair(spawn, |side, x| dancing(side, x, ice, t_end)),
         Model::Walk => pair(spawn, |side, x| {
@@ -374,6 +403,7 @@ fn pair(spawn: (i64, i64), run: impl Fn(Side, i64) -> Path + Sync) -> Track {
             .zip(s)
             .map(|(a, b)| Some((a.min(b), a.max(b))))
             .collect(),
+        bands: vec![],
     }
 }
 

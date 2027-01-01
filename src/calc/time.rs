@@ -63,9 +63,10 @@ pub fn run(
             let flags: Vec<_> = track
                 .ticks()
                 .iter()
-                .map(|entry| {
+                .enumerate()
+                .map(|(t, entry)| {
                     entry.is_some_and(|x| {
-                        let batch = Batch::new(x);
+                        let batch = Batch::new(x).with_bands(track.bands(t));
                         lo <= batch.x.lo
                             && batch.x.hi <= hi
                             && target.centers(batch, center.y).contains(center.x)

@@ -80,13 +80,15 @@ pub fn run(
     );
 
     for v in selected {
+        let sample;
         let batch = match x_override {
             Some(x) => Batch::pixels(x),
             None => {
-                let Some(x) = positions::x_at(v, wave, ice, pos_tick) else {
+                let Some(s) = positions::sample_at(v, wave, ice, pos_tick) else {
                     continue;
                 };
-                Batch::new(x)
+                sample = s;
+                Batch::sample(&sample)
             }
         };
         let hit = batch.damageable(v);

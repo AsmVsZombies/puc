@@ -1,5 +1,5 @@
 //! Multi-phase motion. The walkers with distinct damage boxes use separate cohorts.
-//! Pool zombies and single-state walkers follow their two displacement extremes.
+//! Pool walkers keep their depth with their position through each change of gait.
 
 pub(super) mod cohort;
 
@@ -281,6 +281,21 @@ enum Pool {
 }
 
 impl Pool {
+    fn depth_step(self) -> i32 {
+        match self {
+            Self::Entering(_) => 1,
+            Self::Leaving(_) => -1,
+            _ => 0,
+        }
+    }
+
+    fn vertical(self, depth: i32) -> (i32, i32) {
+        match self {
+            Self::Land | Self::Ashore => (0, 115),
+            _ => (depth, 122),
+        }
+    }
+
     fn rules(self) -> Rules {
         match self {
             Self::Land | Self::Ashore => LAND,
@@ -339,9 +354,11 @@ impl ZmcLeg {
     }
 }
 
+pub(super) type PoolPath = Vec<(f64, (i32, i32))>;
+
 /// A common zombie in a pool lane. The swim animation starts on the last update
 /// of entry. The walk restarts *after* movement on the first update of exit.
-pub fn duck(side: Side, x0: i64, ice: &[i32], t_end: i32, top_speed_only: bool) -> Path {
+pub(super) fn duck(side: Side, x0: i64, ice: &[i32], t_end: i32, top_speed_only: bool) -> PoolPath {
     let t = ZombieType::Regular;
     let d = zmc::zombie_data(t);
     let sp = if top_speed_only {
@@ -351,12 +368,15 @@ pub fn duck(side: Side, x0: i64, ice: &[i32], t_end: i32, top_speed_only: bool) 
     };
     let mut s = Sim::new(side, ice, x0 as f64, t_end);
     let mut pool = Pool::Land;
+    let mut depth = 0;
+    let mut path = vec![(s.x, pool.vertical(depth))];
     let mut leg = ZmcLeg::pool(sp, &s, pool);
     let edge = edge_x(t);
     while s.running() {
         let up = s.begin(pool.rules());
         if up.moving {
             let next = pool.advance(&mut s);
+            depth += pool.depth_step();
             if next == Pool::Swim && pool != Pool::Swim {
                 leg = ZmcLeg::pool(sp, &s, next);
             }
@@ -377,9 +397,9 @@ pub fn duck(side: Side, x0: i64, ice: &[i32], t_end: i32, top_speed_only: bool) 
         if s.int_x() <= edge {
             break;
         }
-        s.out.push(s.x);
+        path.push((s.x, pool.vertical(depth)));
     }
-    s.out
+    path
 }
 
 /// Constant-speed walker (balloon, pogo, catapult): the game's f32 `x -= dx` (× 0.4 slowed).
@@ -403,25 +423,16 @@ pub fn constant(t: ZombieType, side: Side, x0: i64, ice: &[i32], t_end: i32) -> 
     s.out
 }
 
-/// Zomboni: speed 0.25 down to 0.05 with x (fixed below x = 400); ignores ice.
+/// The speed curve takes integer x. At x <= 400 the last speed is retained.
 pub fn zomboni(side: Side, x0: i64, t_end: i32) -> Path {
     let mut s = Sim::new(side, &[], x0 as f64, t_end);
     let mut dx = 0.0f32;
     let edge = edge_x(ZombieType::Zomboni);
     while s.running() {
         s.begin(IMMUNE);
-        let x = s.x as f32;
-        if x > 400.0 {
-            let r = (x as f64 - 700.0) / -400.0;
-            dx = if r > 0.0 {
-                if r < 1.0 {
-                    (r * -0.1999999992549419 + 0.25) as f32
-                } else {
-                    0.05f32
-                }
-            } else {
-                0.25
-            };
+        if s.x > 400.0 {
+            let progress = (700 - s.int_x()).max(0) as f32 / 400.0;
+            dx = 0.25 + (0.05 - 0.25) * progress;
         }
         s.constant(dx, false, false);
         if s.int_x() <= edge {
@@ -445,24 +456,27 @@ pub struct DcStep {
 /// One side of a DC walker: every tick redraws speed and restarts the animation, so the walked
 /// distance is a sum of i.i.d. steps; the side is the mean ± 5σ, clamped to the physical
 /// bounds. `pool`: the lane has water (int x < 680 enters, int x <= -6 leaves).
-pub fn dc(
+pub(super) fn dc(
     side: Side,
     x0: i64,
     ice: &[i32],
     land: DcStep,
     swim: Option<DcStep>,
     t_end: i32,
-) -> Path {
+) -> PoolPath {
     let x0 = x0 as f64;
     let mut s = Sim::new(side, ice, x0, t_end);
     let (mut mean, mut var, mut lo, mut hi) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut pool = Pool::Land;
+    let mut depth = 0;
+    let mut path = vec![(s.x, pool.vertical(depth))];
     while s.running() {
         let up = s.begin(pool.rules());
         if up.moving {
             let w = if up.slowed { 0.5 } else { 1.0 };
             let p = if let Some(swim) = swim {
                 let next = pool.advance(&mut s);
+                depth += pool.depth_step();
                 let swimming = pool == Pool::Swim || next == Pool::Swim;
                 pool = next;
                 if swimming {
@@ -486,9 +500,9 @@ pub fn dc(
         if s.int_x() <= -100 {
             break;
         }
-        s.out.push(s.x);
+        path.push((s.x, pool.vertical(depth)));
     }
-    s.out
+    path
 }
 
 /// Update at which `n` unfrozen updates have passed on one side's land freezes.
