@@ -27,7 +27,7 @@ fn floor_3(v: f32) -> f32 {
 
 fn format_ice_cob(times: &game::IceAndCobTimes, min_max_garg_x: (f32, f32)) -> String {
     let ice = times
-        .ice_times
+        .all_ice_times()
         .iter()
         .map(|t| t.to_string())
         .collect::<Vec<_>>()

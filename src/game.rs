@@ -1,8 +1,14 @@
+#[cfg(test)]
 use crate::constants;
 use std::{cmp, ops::Add};
 
 mod batch;
+#[cfg(test)]
+mod reference;
+mod throw;
+mod walk;
 pub use batch::ImpBatch;
+pub use throw::IceTimeline;
 
 const GRAVITY: Vec2 = Vec2 { x: 0., y: -0.05 };
 const COL_WIDTH: i32 = 80;
@@ -649,6 +655,19 @@ impl Ticks {
         Ticks { segments }
     }
 
+    /// Ticks t such that t - s is in the set for every s in [s1, s2].
+    fn erode(&self, s1: i32, s2: i32) -> Ticks {
+        let segments = self
+            .segments
+            .iter()
+            .filter_map(|&(a, b)| match b {
+                None => Some((a + s2, None)),
+                Some(b) => (a + s2 <= b + s1).then_some((a + s2, Some(b + s1))),
+            })
+            .collect();
+        Ticks { segments }
+    }
+
     fn shift(&mut self, delta: i32) {
         for (start, end) in &mut self.segments {
             *start += delta;
@@ -752,16 +771,12 @@ impl GargXRange {
 
 /// Earliest bite over the whole batch, and the ticks at which every explosion hits every imp of
 /// its garg rows.
-pub fn judge(
-    batch: &ImpBatch,
-    explode_and_garg_rows: &[(Explode, &Vec<i32>)],
-    iced: i32,
-) -> (Eat, Intercept) {
+pub fn judge(batch: &ImpBatch, explode_and_garg_rows: &[(Explode, &Vec<i32>)]) -> (Eat, Intercept) {
     let mut intercept = Intercept::Empty;
     for (explode, garg_rows) in explode_and_garg_rows {
-        intercept = intercept.merge(batch.intercept(explode, garg_rows, iced));
+        intercept = intercept.merge(batch.intercept(explode, garg_rows));
     }
-    (batch.eat(iced), intercept)
+    (batch.eat(), intercept)
 }
 
 /// Reference simulation of one trajectory (used to validate the batch model).
@@ -839,7 +854,10 @@ fn judge_internal(
 }
 
 pub struct IceAndCobTimes {
+    /// Ice times up to the activation (`0 < t <= cob_time`).
     pub ice_times: Vec<i32>,
+    /// Ice times after the activation; only the throw and the imp see them.
+    pub post_ice_times: Vec<i32>,
     pub cob_time: i32,
 }
 
@@ -857,48 +875,33 @@ impl IceAndCobTimes {
         }
         let mut ice_times = ice_times
             .iter()
-            .filter(|&&v| v > 0 && v <= cob_time)
+            .filter(|&&v| v > 0)
             .cloned()
             .collect::<Vec<i32>>();
         ice_times.sort();
+        ice_times.dedup();
+        let post_ice_times = ice_times.split_off(ice_times.partition_point(|&v| v <= cob_time));
         Ok(IceAndCobTimes {
             ice_times,
+            post_ice_times,
             cob_time,
         })
     }
 
-    /// Ice times that `of_ice_times_and_cob_time` ignores (not after wave start, or after activation).
-    pub fn dropped_ice_times(ice_times: &[i32], cob_time: i32) -> Vec<i32> {
-        ice_times
-            .iter()
-            .filter(|&&v| v <= 0 || v > cob_time)
-            .cloned()
-            .collect()
+    /// Ice times that `of_ice_times_and_cob_time` ignores (not after wave start).
+    pub fn dropped_ice_times(ice_times: &[i32]) -> Vec<i32> {
+        ice_times.iter().filter(|&&v| v <= 0).cloned().collect()
     }
 
-    /// Whether the last ice may still freeze the garg when it would start throwing (the tick after
-    /// activation). HitIceTrap freezes for RandRangeInt(400, 600) ticks, or (300, 400) if the garg
-    /// is already chilled; the counter is decremented in the ice tick's zombie phase and the garg
-    /// acts again in the tick it reaches 0, i.e. at ice + N - 1.
-    pub fn garg_may_be_frozen(&self) -> bool {
-        let Some(&last) = self.ice_times.last() else {
-            return false;
-        };
-        let chilled = self
-            .ice_times
-            .iter()
-            .rev()
-            .nth(1)
-            .is_some_and(|&prev| last - prev < ICE_SLOW_TOTAL_TIME);
-        let max_freeze = if chilled { 400 } else { 600 };
-        last + max_freeze - 1 > self.cob_time + 1
+    /// Every ice time of the wave, before and after the activation.
+    pub fn all_ice_times(&self) -> Vec<i32> {
+        [&self.ice_times[..], &self.post_ice_times[..]].concat()
     }
 
-    pub fn is_iced(&self) -> i32 {
-        match (self.ice_times.last(), self.cob_time) {
-            (None, _) => 0,
-            (Some(last_ice_time), cob_time) => ICE_SLOW_TOTAL_TIME - cob_time + last_ice_time - 1,
-        }
+    /// The wave's ice on the activation clock.
+    pub fn timeline(&self) -> IceTimeline {
+        let rel = |v: &Vec<i32>| v.iter().map(|t| t - self.cob_time).collect::<Vec<_>>();
+        IceTimeline::new(&rel(&self.ice_times), &rel(&self.post_ice_times))
     }
 }
 
@@ -906,6 +909,7 @@ pub fn min_max_garg_x(
     IceAndCobTimes {
         ice_times,
         cob_time,
+        ..
     }: &IceAndCobTimes,
 ) -> Result<(f32, f32), String> {
     let (min_x, max_x) = crate::positions::garg_x(ice_times, *cob_time);
@@ -1020,6 +1024,14 @@ mod tests {
         assert_eq!(a.at_or_before(131).to_string(), "100~120,130~131");
         assert_eq!(a.at_or_before(131).last_tick(), Some(131));
         assert_eq!(a.at_or_before(99).to_string(), "cannot");
+    }
+
+    #[test]
+    fn ticks_erode() {
+        let a = ticks(&[(0, Some(20)), (25, Some(27)), (30, None)]);
+        // Every tick t with t - s in the set for all s in [100, 105].
+        assert_eq!(a.erode(100, 105).to_string(), "105~120,135+");
+        assert_eq!(a.erode(100, 100).to_string(), "100~120,125~127,130+");
     }
 
     #[test]

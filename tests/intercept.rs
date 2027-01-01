@@ -41,23 +41,23 @@ fn assert_has(cmd: &str, expected: &[&str]) {
 #[test]
 fn intercept_windows_are_segments() {
     assert_has(
-        "pe; delay 1 5.7125 > 1 689.06298828125,689.06298828125 u",
+        "pe; delay 1 5.7125 > 1 689.06298828125,689.06298828125",
         &["intercept=134~150,169~185", "eat=241"],
     );
     assert_has(
-        "pe; delay 1 5.5 > 1 731.5990600585938,731.5990600585938 u",
+        "pe; delay 1 5.5 > 1 731.5990600585938,731.5990600585938",
         &["intercept=207~211"],
     );
     assert_has(
-        "pe; delay 1 6.15 > 1 713.7536010742188,713.7536010742188 u",
+        "pe; delay 1 6.15 > 1 713.7536010742188,713.7536010742188",
         &["intercept=130~132"],
     );
     assert_has(
-        "pe; delay 1 6.1375 > 1 713.375,713.375 u",
+        "pe; delay 1 6.1375 > 1 713.375,713.375",
         &["intercept=129~129"],
     );
     assert_has(
-        "pe; delay 1 8.0 > 1 843,843 u",
+        "pe; delay 1 8.0 > 1 843,843",
         &["intercept=cannot", "eat=281"],
     );
 }
@@ -67,7 +67,7 @@ fn intercept_windows_are_segments() {
 #[test]
 fn doom_open_end_and_harm_start() {
     assert_has(
-        "pe; doom 1 3 > 1 700,700 u",
+        "pe; doom 1 3 > 1 700,700",
         &["intercept=155+", "unsafe=242+", "eat=242", "iceable=270"],
     );
 }
@@ -83,7 +83,7 @@ fn chill_countdown_eat() {
 #[test]
 fn iceable_plant_phase() {
     assert_has(
-        "pe; delay 1 8 > 1 700,700 u",
+        "pe; delay 1 8 > 1 700,700",
         &["intercept=107~129", "eat=241", "iceable=270"],
     );
 }
@@ -92,7 +92,7 @@ fn iceable_plant_phase() {
 #[test]
 fn max_reports_only_tied_columns() {
     assert_has(
-        "pe; max 1 8,9 > 1 700,700 u",
+        "pe; max 1 8,9 > 1 700,700",
         &["best_cols=[8,8.0125,8.025,8.0375]", "intercept=107~129"],
     );
 }
@@ -100,8 +100,8 @@ fn max_reports_only_tied_columns() {
 // Roof imp altitude: two separate f32 additions (binary Q1, physics B9).
 #[test]
 fn roof_altitude_update_order() {
-    assert_has("re; delay 1 3.1375 1 > 1 469,469 u", &["intercept=118+"]);
-    assert_has("re; delay 2 6.1875 1 > 1 469,469 u", &["intercept=107~117"]);
+    assert_has("re; delay 1 3.1375 1 > 1 469,469", &["intercept=118+"]);
+    assert_has("re; delay 2 6.1875 1 > 1 469,469", &["intercept=107~117"]);
 }
 
 // Roof doom center follows the roof slope (physics B1, binary Q4).
@@ -110,17 +110,19 @@ fn roof_doom_center() {
     assert_has("re; wave 600; doom 3 3", &["intercept=cannot"]);
     assert_has("re; wave 600; doom 5 4", &["intercept=cannot"]);
     assert_has("re; wave 1 400 900; doom 1 3", &["intercept=308+"]);
-    // Combined model (binary flight + timing landing + roof doom center).
+    // Combined model (binary flight + timing landing + roof doom center). The window closes at
+    // 236: imps at the edge of the blast walk out of it (left and down the roof slope) before
+    // they bite.
     assert_has(
         "re; wave 600; doom 3 7",
-        &["intercept=108~116,158+", "eat=210"],
+        &["intercept=108~116,158~236", "eat=210"],
     );
 }
 
 // Roof cob tail column 1 uses the general left edge 67 (binary Q2, physics B7).
 #[test]
 fn roof_cob_tail_col_1() {
-    assert_has("re; delay 2 0.85 1 > 2 403,408 u", &["intercept=154+"]);
+    assert_has("re; delay 2 0.85 1 > 2 403,408", &["intercept=154+"]);
 }
 
 // hit/nohit computed from the roof cob center and the garg rect (physics B5 / hit_truth model).
@@ -184,25 +186,83 @@ fn float_division() {
     assert!(run("pe; wave 14/2").ok);
 }
 
-// wave warns about ignored ice times (timing T12) and a possibly frozen garg (timing T6).
+// wave warns about ignored ice times (timing T12); ice after the activation is modelled.
 #[test]
 fn wave_warnings() {
-    let o = run("pe; wave 300 200");
+    let o = run("pe; wave 0 200");
     assert!(
-        o.ok && o.stderr.contains("ice times [300] are ignored"),
+        o.ok && o.stderr.contains("ice times [0] are ignored"),
         "{}",
         o.stderr
     );
-    let frozen = |cmd: &str| run(cmd).stderr.contains("may still freeze");
-    // Freeze N <= 600 ticks (400 if already chilled); the garg acts again at ice + N - 1 and
-    // would start throwing at cob + 1.
-    assert!(frozen("pe; wave 1 200"));
-    assert!(frozen("pe; wave 1 598"));
-    assert!(!frozen("pe; wave 1 599"));
-    assert!(frozen("pe; wave 1 1000 1397"));
-    assert!(!frozen("pe; wave 1 1000 1398"));
-    // A previous ice 2000+ ticks earlier no longer chills the garg: back to the 600 bound.
-    assert!(frozen("pe; wave 1 3000 3397"));
+    let o = run("pe; wave 300 200");
+    assert!(o.ok && o.stderr.is_empty(), "{}", o.stderr);
+    assert!(o.stdout.is_empty());
+    // Ice after the activation is listed but does not move the garg before it.
+    assert_eq!(
+        last_line("pe; wave 300 200; wave"),
+        last_line("pe; wave 200; wave").replace("ice=[]", "ice=[300]")
+    );
+}
+
+fn eat_iceable(cmd: &str) -> (i32, i32) {
+    let line = last_line(cmd);
+    let get = |key: &str| -> i32 {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(key))
+            .unwrap_or_else(|| panic!("{cmd}: no {key} in {line}"))
+            .parse()
+            .unwrap()
+    };
+    (get("eat="), get("iceable="))
+}
+
+// Ice that freezes the garg around the throw (throw/ice audit, closed forms): the imp release
+// shifts by the random freeze N, eat takes the smallest N and iceable the largest. The baseline
+// releases at 211 (chill 1000 at activation, thawed); every case below inherits a chill long
+// enough that the imp's own timeline is the same.
+#[test]
+fn ice_around_the_throw() {
+    let explicit = "delay 1 8 > 1 700,700";
+    let (eat, iceable) = eat_iceable(&format!("pe; wave 1 1000; {explicit}"));
+    // Frozen at activation: last ice 199 ticks before it, N in [400, 600]: release N + 10.
+    assert_eq!(
+        eat_iceable(&format!("pe; wave 1 200; {explicit}")),
+        (eat + 199, iceable + 399)
+    );
+    // ICE2: ice 105 ticks after activation, one tick before the unchilled release at 106:
+    // release I + N + 209 - P(I) = N + 106 (P(105) = 208), N in [400, 600].
+    assert_eq!(
+        eat_iceable(&format!("pe; wave 423 318; {explicit}")),
+        (eat + 295, iceable + 495)
+    );
+    // ICE3: ice on the release tick loses the throw; the garg re-throws 284 ticks later.
+    assert_eq!(
+        eat_iceable(&format!("pe; wave 424 318; {explicit}")),
+        (eat + 295 + 284, iceable + 495 + 284)
+    );
+    // A spread of 200 release ticks leaves no tick that intercepts every imp.
+    assert_has(
+        &format!("pe; wave 423 318; {explicit}"),
+        &["intercept=cannot"],
+    );
+}
+
+// Ice information comes only from `wave`: the former u / i flags are extra arguments.
+#[test]
+fn ice_flags_removed() {
+    for cmd in [
+        "pe; delay 1 8 > 1 700,700 u",
+        "pe; doom 1 3 > 1 700,700 i",
+        "pe; max 1 8,9 > 1 700,700 u",
+    ] {
+        let o = run(cmd);
+        assert!(
+            !o.ok && o.stderr.contains("too many arguments"),
+            "{cmd}: {}",
+            o.stderr
+        );
+    }
 }
 
 // Every f32 garg x in the range and every random value, not only the range ends and rnd 0 / 100
@@ -214,12 +274,12 @@ fn exact_garg_x_and_random() {
         "pe; wave 2000; delay 3",
         &["intercept=171+", "unsafe=197+", "eat=197"],
     );
-    assert_has("pe; delay 2 3.0 > 2 500,600 u", &["eat=197"]);
+    assert_has("pe; delay 2 3.0 > 2 500,600", &["eat=197"]);
     // Gargs at x <= 400 do not throw and are left out; x just above 400 still throws.
-    let o = run("pe; delay 1 7 > 1 350,700 u");
+    let o = run("pe; delay 1 7 > 1 350,700");
     assert!(o.stderr.contains("x ≤ 400 do not throw"), "{}", o.stderr);
     assert_has(
-        "pe; delay 1 7 > 1 350,700 u",
+        "pe; delay 1 7 > 1 350,700",
         &["intercept=cannot", "eat=197"],
     );
     assert_has(
@@ -227,18 +287,18 @@ fn exact_garg_x_and_random() {
         &["intercept=107~125", "eat=197"],
     );
     // Gargs inside the range whose imps land outside the explosion.
-    assert_has("pe; delay 2 2.05 > 2 646,717.11 u", &["intercept=cannot"]);
+    assert_has("pe; delay 2 2.05 > 2 646,717.11", &["intercept=cannot"]);
     assert_has(
-        "pe; delay 6 2.275 > 5 761.875,771.875 u",
+        "pe; delay 6 2.275 > 5 761.875,771.875",
         &["intercept=cannot"],
     );
     assert_has(
-        "pe; delay 4 4.2625 > 5 638.125,648.125 u",
+        "pe; delay 4 4.2625 > 5 638.125,648.125",
         &["intercept=141~226"],
     );
     // Intermediate random values end the window earlier than both extremes.
-    assert_has("pe; delay 4 5.0 > 5 780,854 u", &["intercept=215~253"]);
-    assert_has("de; delay 1 5.0 > 1,2 820,854 u", &["intercept=251~266"]);
+    assert_has("pe; delay 4 5.0 > 5 780,854", &["intercept=215~253"]);
+    assert_has("de; delay 1 5.0 > 1,2 820,854", &["intercept=251~266"]);
 }
 
 // Tail column 0 = every tail column: one line per tail column, consecutive identical results merged
@@ -246,11 +306,11 @@ fn exact_garg_x_and_random() {
 #[test]
 fn every_cob_col() {
     for template in [
-        "re; delay 1 7 {} > 1,2 700,800 u",
+        "re; delay 1 7 {} > 1,2 700,800",
         "re; delay2 6 {}",
         "re; hit {}",
         "re; nohit {} 100",
-        "re; max 1 2,4 {} > 1,2 700,800 u",
+        "re; max 1 2,4 {} > 1,2 700,800",
     ] {
         let all = run(&template.replace("{}", "0"));
         assert!(all.ok, "{template}: {}", all.stderr);

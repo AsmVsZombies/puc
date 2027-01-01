@@ -75,11 +75,8 @@ cob_time_should_be_non_negative:
   en: "cob time should ≥ 0"
   zh: "激活时机应≥0"
 ice_times_dropped:
-  en: "ice times %{dropped} are ignored (only 0 < ice time ≤ cob time %{cob} is modelled)."
-  zh: "忽略用冰时机%{dropped}（只支持 0 < 用冰时机 ≤ 激活时机%{cob}）."
-garg_may_be_frozen:
-  en: "the last ice at %{ice} may still freeze the gargantuar after activation at %{cob}; its throw may start later than computed."
-  zh: "最后一次用冰（%{ice}）的冰冻可能持续到激活（%{cob}）之后，巨人开始投掷的时间可能比计算结果晚。"
+  en: "ice times %{dropped} are ignored (only ice time > 0 is modelled)."
+  zh: "忽略用冰时机%{dropped}（只支持用冰时机 > 0）."
 delay_time_should_be_integer:
   en: "delay time should be integer"
   zh: "炮生效延时应为整数"
@@ -135,9 +132,9 @@ doom_col_should_be_in_range:
   zh: "应满足1≤核所在列≤9"
 
 # ── parse_garg_pos ─────────────────────────────────────────────────────
-need_garg_rows_x_range_ice_flag:
-  en: "Please provide garg row(s), garg x range (optional), and ice mode (u/i, optional)."
-  zh: "请提供巨人所在行、x坐标范围(可选)、速度模式(u/i, 可选)"
+need_garg_rows_x_range:
+  en: "Please provide garg row(s) and garg x range (optional)."
+  zh: "请提供巨人所在行、x坐标范围(可选)"
 garg_rows_should_be_integer:
   en: "garg rows should be comma-separated integers"
   zh: "巨人所在行应为逗号分隔的整数"
@@ -167,11 +164,6 @@ min_garg_x_should_be_larger_than_lower_bound:
 max_garg_x_should_be_smaller_than_upper_bound:
   en: "max garg x should ≤ %{bound}"
   zh: "应满足巨人x坐标最大值≤%{bound}"
-
-# ── parse_ice_flag ─────────────────────────────────────────────────────
-ice_flag_should_be_u_or_i:
-  en: "ice mode should be u or i"
-  zh: "计算模式应为u/i(原速/减速)"
 
 # ── shared "got" label (game.rs error detail) ──────────────────────────
 input_error_got:

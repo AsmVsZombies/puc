@@ -1,5 +1,7 @@
 #![allow(clippy::excessive_precision)]
 
+/// Garg release tick minus 1 by its chill counter at the end of the activation tick (test anchor).
+#[cfg(test)]
 pub const IMP_SPAWN_TIME_OF_SLOW_CD_AT_COB_TIME: [i32; 211] = [
     105, 105, 106, 106, 107, 107, 108, 108, 109, 109, 110, 110, 111, 111, 112, 112, 113, 113, 114,
     114, 115, 115, 116, 116, 117, 117, 118, 118, 119, 119, 120, 120, 121, 121, 122, 122, 123, 123,
@@ -14,6 +16,8 @@ pub const IMP_SPAWN_TIME_OF_SLOW_CD_AT_COB_TIME: [i32; 211] = [
     200, 200, 201, 201, 202, 202, 203, 203, 204, 204, 205, 205, 206, 206, 207, 207, 208, 208, 209,
     209, 210,
 ];
+/// Imp landing-anim ticks by its chill counter before the landing update (test anchor).
+#[cfg(test)]
 pub const IMP_S72_TIME_OF_SLOW_CD_AT_BIRTH: [i32; 52] = [
     25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32, 33, 33, 34, 34, 35, 35, 36, 36,
     37, 37, 38, 38, 39, 39, 40, 40, 41, 41, 42, 42, 43, 43, 44, 45, 45, 46, 46, 47, 47, 48, 48, 49,

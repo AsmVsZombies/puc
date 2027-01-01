@@ -90,11 +90,13 @@ fn eval_as_f32(expr: &str, ctx: &mut HashMapContext) -> Result<f32, EvalError> {
     }
 }
 
-/// Every throwing garg of `garg_rows` in `min_max_garg_x`; Err (after a warning) if none throws.
+/// Every throwing garg of `garg_rows` in `min_max_garg_x` under the wave's ice; Err (after a
+/// warning) if none throws.
 fn imp_batch(
     scene: &game::Scene,
     garg_rows: &[i32],
     min_max_garg_x: (f32, f32),
+    ice: &game::IceAndCobTimes,
 ) -> Result<game::ImpBatch, ()> {
     let (min, max) = match game::GargXRange::of_min_max_garg_pos(min_max_garg_x) {
         game::GargXRange::Cancelled => {
@@ -107,13 +109,15 @@ fn imp_batch(
         }
         game::GargXRange::Ok { min, max } => (min, max),
     };
-    game::ImpBatch::new(scene, garg_rows, min, max).ok_or(())
+    game::ImpBatch::new(scene, garg_rows, min, max, &ice.timeline()).ok_or(())
 }
+
+/// Cobs of one result line, each with the garg rows it targets.
+type CobVariant = Vec<(game::Cob, Vec<i32>)>;
 
 struct ParsedGargPos {
     garg_rows: Vec<i32>,
     min_max_garg_x: Option<(f32, f32)>,
-    ice_flag: Option<i32>,
 }
 
 pub struct Parser {
@@ -177,12 +181,11 @@ impl Parser {
                     ) else {
                         return ParseResult::Err;
                     };
-                    let dropped = game::IceAndCobTimes::dropped_ice_times(&ice_times, cob_time);
+                    let dropped = game::IceAndCobTimes::dropped_ice_times(&ice_times);
                     if !dropped.is_empty() {
                         printer::print_warning(&t!(
                             "ice_times_dropped",
-                            dropped = format!("{:?}", dropped),
-                            cob = cob_time
+                            dropped = format!("{:?}", dropped)
                         ));
                     }
                     match game::IceAndCobTimes::of_ice_times_and_cob_time(&ice_times, cob_time) {
@@ -196,13 +199,6 @@ impl Parser {
                                 ParseResult::Err
                             }
                             Ok((min_x, max_x)) => {
-                                if ice_and_cob_times.garg_may_be_frozen() {
-                                    printer::print_warning(&t!(
-                                        "garg_may_be_frozen",
-                                        ice = ice_and_cob_times.ice_times.last().unwrap(),
-                                        cob = cob_time
-                                    ));
-                                }
                                 self.ice_and_cob_times = ice_and_cob_times;
                                 self.min_max_garg_x = (min_x, max_x);
                                 ParseResult::Ok
@@ -228,9 +224,8 @@ impl Parser {
                     }
                 };
                 // One variant per cob tail column (several when the tail column is 0).
-                let (variants, min_max_garg_x, ice_flag, garg_rows_explicit): (
-                    Vec<Vec<(game::Cob, Vec<i32>)>>,
-                    _,
+                let (variants, min_max_garg_x, garg_rows_explicit): (
+                    Vec<CobVariant>,
                     _,
                     Option<Vec<i32>>,
                 ) = if !self.scene.is_roof() {
@@ -257,7 +252,6 @@ impl Parser {
                             let Ok(ParsedGargPos {
                                 garg_rows,
                                 min_max_garg_x,
-                                ice_flag,
                             }) = Parser::parse_garg_pos(
                                 garg_pos_args,
                                 &self.scene.garg_rows_for_cob(hit_row),
@@ -273,7 +267,6 @@ impl Parser {
                             (
                                 vec![vec![(cob, garg_rows.clone())]],
                                 min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                 Some(garg_rows),
                             )
                         }
@@ -307,7 +300,6 @@ impl Parser {
                                     })
                                     .collect()],
                                 self.min_max_garg_x,
-                                self.ice_and_cob_times.is_iced(),
                                 None,
                             )
                         }
@@ -347,7 +339,6 @@ impl Parser {
                             let Ok(ParsedGargPos {
                                 garg_rows,
                                 min_max_garg_x,
-                                ice_flag,
                             }) = Parser::parse_garg_pos(
                                 garg_pos_args,
                                 &self.scene.garg_rows_for_cob(hit_row),
@@ -369,7 +360,6 @@ impl Parser {
                                     })
                                     .collect(),
                                 min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                 Some(garg_rows),
                             )
                         }
@@ -415,7 +405,6 @@ impl Parser {
                                     })
                                     .collect(),
                                 self.min_max_garg_x,
-                                self.ice_and_cob_times.is_iced(),
                                 None,
                             )
                         }
@@ -434,7 +423,12 @@ impl Parser {
                     .collect::<Vec<i32>>();
                 all_garg_rows.sort();
                 all_garg_rows.dedup();
-                let Ok(batch) = imp_batch(&self.scene, &all_garg_rows, min_max_garg_x) else {
+                let Ok(batch) = imp_batch(
+                    &self.scene,
+                    &all_garg_rows,
+                    min_max_garg_x,
+                    &self.ice_and_cob_times,
+                ) else {
                     return ParseResult::Err;
                 };
                 let modified = if min_max_garg_x != self.min_max_garg_x {
@@ -452,8 +446,7 @@ impl Parser {
                                     (game::Explode::of_cob(cob, &self.scene), garg_rows)
                                 })
                                 .collect();
-                        let (eat, intercept) =
-                            game::judge(&batch, &explode_and_garg_rows, ice_flag);
+                        let (eat, intercept) = game::judge(&batch, &explode_and_garg_rows);
                         let display_garg_rows = match &garg_rows_explicit {
                             Some(rows) => rows.clone(),
                             None => {
@@ -513,17 +506,12 @@ impl Parser {
                         },
                         &self.scene,
                     );
-                    let (garg_rows, min_max_garg_x, ice_flag) = match garg_pos_args {
-                        [] => (
-                            self.scene.garg_rows_for_doom(doom_row),
-                            self.min_max_garg_x,
-                            self.ice_and_cob_times.is_iced(),
-                        ),
+                    let (garg_rows, min_max_garg_x) = match garg_pos_args {
+                        [] => (self.scene.garg_rows_for_doom(doom_row), self.min_max_garg_x),
                         [">", garg_pos_args @ ..] => {
                             let Ok(ParsedGargPos {
                                 garg_rows,
                                 min_max_garg_x,
-                                ice_flag,
                             }) = Parser::parse_garg_pos(
                                 garg_pos_args,
                                 &self.scene.garg_rows_for_doom(doom_row),
@@ -532,22 +520,23 @@ impl Parser {
                             else {
                                 return ParseResult::Err;
                             };
-                            (
-                                garg_rows,
-                                min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
-                            )
+                            (garg_rows, min_max_garg_x.unwrap_or(self.min_max_garg_x))
                         }
                         _ => {
                             printer::print_too_many_arguments_error();
                             return ParseResult::Err;
                         }
                     };
-                    let Ok(batch) = imp_batch(&self.scene, &garg_rows, min_max_garg_x) else {
+                    let Ok(batch) = imp_batch(
+                        &self.scene,
+                        &garg_rows,
+                        min_max_garg_x,
+                        &self.ice_and_cob_times,
+                    ) else {
                         return ParseResult::Err;
                     };
                     let (mut eat, mut intercept) =
-                        game::judge(&batch, &[(explode.clone(), &garg_rows)], ice_flag);
+                        game::judge(&batch, &[(explode.clone(), &garg_rows)]);
                     eat.shift_to_plant_intercept();
                     intercept.shift_to_plant_intercept();
                     printer::print_doom_result(
@@ -698,9 +687,8 @@ impl Parser {
         match input.split_whitespace().collect::<Vec<&str>>().as_slice() {
             ["max", extra_args @ ..] => {
                 // One cob list per cob tail column (several when the tail column is 0).
-                let (cob_lists, garg_rows, min_max_garg_x, ice_flag, hit_row): (
+                let (cob_lists, garg_rows, min_max_garg_x, hit_row): (
                     Vec<(Option<i32>, Vec<game::Cob>)>,
-                    _,
                     _,
                     _,
                     _,
@@ -731,7 +719,6 @@ impl Parser {
                             let Ok(ParsedGargPos {
                                 garg_rows,
                                 min_max_garg_x,
-                                ice_flag,
                             }) = Parser::parse_garg_pos(
                                 garg_pos_args,
                                 &self.scene.garg_rows_for_cob(hit_row),
@@ -753,7 +740,6 @@ impl Parser {
                                 )],
                                 garg_rows,
                                 min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                 hit_row,
                             )
                         }
@@ -794,7 +780,6 @@ impl Parser {
                             let Ok(ParsedGargPos {
                                 garg_rows,
                                 min_max_garg_x,
-                                ice_flag,
                             }) = Parser::parse_garg_pos(
                                 garg_pos_args,
                                 &self.scene.garg_rows_for_cob(hit_row),
@@ -822,7 +807,6 @@ impl Parser {
                                     .collect(),
                                 garg_rows,
                                 min_max_garg_x.unwrap_or(self.min_max_garg_x),
-                                ice_flag.unwrap_or(self.ice_and_cob_times.is_iced()),
                                 hit_row,
                             )
                         }
@@ -835,7 +819,12 @@ impl Parser {
                 if cob_lists.iter().any(|(_, list)| list.is_empty()) {
                     return ParseResult::Err;
                 }
-                let Ok(batch) = imp_batch(&self.scene, &garg_rows, min_max_garg_x) else {
+                let Ok(batch) = imp_batch(
+                    &self.scene,
+                    &garg_rows,
+                    min_max_garg_x,
+                    &self.ice_and_cob_times,
+                ) else {
                     return ParseResult::Err;
                 };
                 let modified = if min_max_garg_x != self.min_max_garg_x {
@@ -843,7 +832,7 @@ impl Parser {
                 } else {
                     None
                 };
-                let batch_eat = batch.eat(ice_flag);
+                let batch_eat = batch.eat();
                 let mut lines = Vec::new();
                 for (cob_col_opt, cob_list) in &cob_lists {
                     let col_range = (cob_list[0].col(), cob_list.last().unwrap().col());
@@ -853,11 +842,8 @@ impl Parser {
                     let mut intercept = game::Intercept::Empty;
                     for cob in cob_list {
                         let new_eat = batch_eat;
-                        let new_intercept = batch.intercept(
-                            &game::Explode::of_cob(cob, &self.scene),
-                            &garg_rows,
-                            ice_flag,
-                        );
+                        let new_intercept =
+                            batch.intercept(&game::Explode::of_cob(cob, &self.scene), &garg_rows);
                         let new_max = game::safe_ticks(&new_eat, &new_intercept)
                             .and_then(|safe| safe.last_tick());
                         match (max_delay, new_max) {
@@ -1311,38 +1297,30 @@ impl Parser {
         valid_garg_rows: &[i32],
         ctx: &mut HashMapContext,
     ) -> Result<ParsedGargPos, ()> {
-        let (garg_rows, min_max_garg_x, ice_flag) = match garg_pos_args {
+        let (garg_rows, min_max_garg_x) = match garg_pos_args {
             [] => {
-                printer::print_error(&t!("need_garg_rows_x_range_ice_flag"));
-                (Err(()), Err(()), Err(()))
+                printer::print_error(&t!("need_garg_rows_x_range"));
+                (Err(()), Err(()))
             }
             [garg_rows] => (
                 Parser::parse_garg_rows(garg_rows, valid_garg_rows, ctx),
-                Ok(None),
                 Ok(None),
             ),
             [garg_rows, min_max_garg_x] => (
                 Parser::parse_garg_rows(garg_rows, valid_garg_rows, ctx),
                 Parser::parse_min_max_garg_x(min_max_garg_x, ctx).map(Some),
-                Ok(None),
-            ),
-            [garg_rows, min_max_garg_x, ice_flag] => (
-                Parser::parse_garg_rows(garg_rows, valid_garg_rows, ctx),
-                Parser::parse_min_max_garg_x(min_max_garg_x, ctx).map(Some),
-                Parser::parse_ice_flag(ice_flag).map(Some),
             ),
             _ => {
                 printer::print_too_many_arguments_error();
-                (Err(()), Err(()), Err(()))
+                (Err(()), Err(()))
             }
         };
-        match (garg_rows, min_max_garg_x, ice_flag) {
-            (Err(()), _, _) | (_, Err(()), _) | (_, _, Err(())) => Err(()),
-            (Ok(garg_rows), Ok(min_max_garg_x), Ok(ice_flag)) => Ok(ParsedGargPos {
+        match (garg_rows, min_max_garg_x) {
+            (Ok(garg_rows), Ok(min_max_garg_x)) => Ok(ParsedGargPos {
                 garg_rows,
                 min_max_garg_x,
-                ice_flag,
             }),
+            _ => Err(()),
         }
     }
 
@@ -1453,17 +1431,6 @@ impl Parser {
                 printer::print_too_many_arguments_error();
                 Err(())
             }
-        }
-    }
-
-    fn parse_ice_flag(ice_mode: &&str) -> Result<i32, ()> {
-        if *ice_mode == "u" {
-            Ok(0)
-        } else if *ice_mode == "i" {
-            Ok(100000)
-        } else {
-            printer::print_error_with_input(&t!("ice_flag_should_be_u_or_i"), ice_mode);
-            Err(())
         }
     }
 }
