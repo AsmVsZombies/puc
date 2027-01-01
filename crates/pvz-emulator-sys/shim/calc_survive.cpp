@@ -7,6 +7,7 @@
 // Survival considers only individuals retained at the original spawn.
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -70,7 +71,8 @@ void test_one(const Config& config, int repeat,
     using namespace pvz_emulator;
     using namespace pvz_emulator::object;
 
-    world w(config.setting.scene_type);
+    const auto world_storage = std::make_unique<world>(config.setting.scene_type);
+    auto& w = *world_storage;
     StatsMap local;
 
     for (int r = 0; r < repeat; r++) {
